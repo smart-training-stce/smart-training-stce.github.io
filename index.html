@@ -7396,7 +7396,7 @@ async function speakSmart(text, opts){
     }catch(e){
       if(myGen !== speechGeneration) return null;
       console.error('Azure TTS failed, falling back to browser voice', e);
-      if(!window.__azureFailureShown){
+      if(!window.__azureFailureShown && state.role === 'trainer'){ // الرسالة للمحاضر/الأدمن بس؛ المتدرب بيكمل بالصوت الاحتياطي من غير رسالة
         window.__azureFailureShown = true;
         alert(i18n('err_azure_tts_fail', {reason: (e && e.message ? e.message : i18n('err_unknown'))}));
       }
@@ -7410,7 +7410,7 @@ async function speakSmart(text, opts){
     }catch(e){
       if(myGen !== speechGeneration) return null;
       console.error('ElevenLabs TTS failed, falling back to browser voice', e);
-      if(!window.__elevenLabsFailureShown){
+      if(!window.__elevenLabsFailureShown && state.role === 'trainer'){ // الرسالة للمحاضر/الأدمن بس؛ المتدرب بيكمل بالصوت الاحتياطي من غير رسالة
         window.__elevenLabsFailureShown = true;
         alert(i18n('err_elevenlabs_tts_fail', {reason: (e && e.message ? e.message : i18n('err_unknown'))}));
       }
@@ -8941,6 +8941,12 @@ document.getElementById('replayIntroBtn').addEventListener('click', startIntro);
  * "⚙️ صوت AI". Otherwise any trainee's first-time choice on a new device
  * would silently change the narrator voice for everyone else too.
  */
+function stceDerivedVoiceGender(){
+  const t = state.ttsSettings || {};
+  const prov = t.provider || (t.azureKey && t.azureRegion ? 'azure' : (t.apiKey ? 'elevenlabs' : 'browser'));
+  const v = (prov === 'elevenlabs') ? (t.voiceId || DEFAULT_VOICE_ID) : (t.azureVoice || DEFAULT_AZURE_VOICE);
+  return /salma|zariyah|amany|fatima|hoda|female|21m00Tcm4TlvDq8ikWAM|EXAVITQu4vr4xnSDxMaL/i.test(String(v)) ? 'female' : 'male';
+}
 async function applyVoiceGenderChoice(gender){
   state.voiceGender = gender;
   try{ localStorage.setItem('stce-voice-gender', gender); }catch(e){ console.error(e); }
@@ -9029,19 +9035,15 @@ function showLangWelcomeOverlay(){
   document.title = i18n('page_title');
   renderAll();
   applyStaticTranslations();
+  // تعديل 27 نوفمبر: نافذة اختيار «صوت رجالي/حريمي» اتلغت. صورة المدرب والصوت
+  // الاحتياطي بيمشوا لوحدهم مع الصوت اللي الأدمن مختاره في «⚙️ صوت AI».
+  // (الكود القديم للنافذة لسه موجود تحت ومش بيتنادى، لو حبينا نرجّعه.)
   try{
-    const genderPref = localStorage.getItem('stce-voice-gender');
-    if(!genderPref){
-      document.getElementById('voiceChoiceOverlay').classList.remove('hidden');
-    } else {
-      state.voiceGender = genderPref;
-      pickArabicVoice();
-      updateAvatarImages();
-      await proceedToIntroCheck();
-    }
-  }catch(e){
-    document.getElementById('voiceChoiceOverlay').classList.remove('hidden');
-  }
+    state.voiceGender = stceDerivedVoiceGender();
+    pickArabicVoice();
+    updateAvatarImages();
+  }catch(e){ console.error('voice gender derive failed', e); }
+  await proceedToIntroCheck();
 })();
 
 // ---------- تثبيت المنصة كتطبيق (PWA) ----------
