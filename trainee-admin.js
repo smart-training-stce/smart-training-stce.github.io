@@ -137,13 +137,14 @@
   /* ---------- سبب الرفض (تسجيل أو اشتراك) ---------- */
   const REASONS = {
     reg: [T('صورة البطاقة مش واضحة', 'The ID image is not clear'), T('الرقم القومي مش مطابق للبطاقة', 'The national ID does not match the card'), T('الاسم مش مطابق للبطاقة', 'The name does not match the card'), T('البيانات ناقصة', 'Some details are missing')],
+    transfer: [T('البيانات مش مطابقة للحساب الأصلي', 'The details do not match the original account'), T('صورة البطاقة مش واضحة', 'The ID image is not clear'), T('كلّم إدارة المنصة الأول', 'Contact the administration first')],
     sub: [T('المبلغ المدفوع أقل من سعر البرنامج', 'The amount paid is less than the program price'), T('التحويل مش على حساب المركز', 'The transfer was not made to the center’s account'), T('صورة الإيصال مش واضحة', 'The receipt image is not clear'), T('الإيصال مكرر أو قديم', 'The receipt is a duplicate or old')]
   };
   function askReason(kind, prefill){
     return new Promise(resolve => {
       const m = modal();
       const list = REASONS[kind] || REASONS.sub;
-      m.box.innerHTML = `<h3 style="margin:0 0 8px;">${kind === 'reg' ? T('سبب رفض بيانات التسجيل', 'Reason for rejecting the registration') : T('سبب رفض طلب الاشتراك', 'Reason for rejecting the subscription')}</h3>
+      m.box.innerHTML = `<h3 style="margin:0 0 8px;">${kind === 'reg' ? T('سبب رفض بيانات التسجيل', 'Reason for rejecting the registration') : kind === 'transfer' ? T('سبب رفض نقل الحساب', 'Reason for rejecting the transfer') : T('سبب رفض طلب الاشتراك', 'Reason for rejecting the subscription')}</h3>
         <div style="color:#4a5059;margin-bottom:6px;">${T('اختار سبب أو أكتر، أو اكتب بنفسك. المتدرب هيشوف السبب ده.', 'Pick one or more reasons, or write your own. The trainee will see it.')}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">${list.map((r, i) => `<button type="button" class="btn btn-ghost" data-i="${i}" style="margin:0;font-size:13px;">${esc(r)}</button>`).join('')}</div>
         <textarea id="stceReasonTxt" rows="3" style="width:100%;margin-top:10px;font-family:inherit;" placeholder="${T('اكتب السبب هنا…', 'Write the reason here…')}">${esc(prefill || '')}</textarea>
@@ -182,7 +183,8 @@
           <div class="hint" style="margin:2px 0;">${esc(r.phone)}${r.nationalId ? ' · ' + esc(r.nationalId) : ''}${r.org ? ' · ' + esc(r.org) : ''}${r.at ? ' · ' + DT(r.at) : ''}</div>
           ${r.status === 'rejected' ? `<div class="hint" style="color:#b3261e;">${T('سبب الرفض:', 'Reason:')} ${esc(r.reason || '—')}</div>` : ''}
           <div style="margin-top:4px;">
-            <button type="button" class="btn btn-primary" data-act="ok" data-id="${esc(r.id)}" style="margin:2px;">✅ ${T('قبول', 'Approve')}</button>
+            ${(!/^[23][0-9]{13}$/.test(String(r.nationalId || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g, '')) || !r.image || !String(r.org || '').trim()) ? `<div class="hint" style="color:#b3261e;margin:2px 0;">⚠️ ${T('ناقص', 'Missing')}: ${[!r.image ? T('صورة البطاقة', 'ID image') : '', !String(r.org || '').trim() ? T('الجهة', 'organization') : '', !/^[23][0-9]{13}$/.test(String(r.nationalId || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g, '')) ? T('رقم قومي صحيح (14 رقم)', 'a valid 14-digit national ID') : ''].filter(Boolean).join(T(' و', ' and '))}. ${T('ارفضه بالسبب ده عشان يكمّل بياناته.', 'Reject with this reason so they complete their details.')}</div>` : ''}
+            <button type="button" class="btn btn-primary" data-act="ok" data-id="${esc(r.id)}" style="margin:2px;" ${(!/^[23][0-9]{13}$/.test(String(r.nationalId || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s/g, '')) || !r.image || !String(r.org || '').trim()) ? 'disabled title="' + T('ناقص بيانات إجبارية', 'Required details missing') + '"' : ''}>✅ ${T('قبول', 'Approve')}</button>
             ${r.status === 'pending' ? `<button type="button" class="btn btn-danger" data-act="no" data-id="${esc(r.id)}" style="margin:2px;">❌ ${T('رفض', 'Reject')}</button>` : `<button type="button" class="btn btn-ghost" data-act="del" data-id="${esc(r.id)}" style="margin:2px;">🗑️ ${T('حذف', 'Delete')}</button>`}
           </div></div></div>`).join('')}</div>`;
     panel.querySelectorAll('img[data-full]').forEach(im => im.addEventListener('click', () => { const w = window.open(); if(w) w.document.write(`<img src="${im.src}" style="max-width:100%">`); }));
@@ -201,8 +203,60 @@
     }));
   }
 
+  /* ---------- طلبات نقل حساب لجهاز جديد (إضافة 27 نوفمبر) ---------- */
+  function renderTransferPanel(){
+    const exp = document.getElementById('exportTraineesCsvBtn');
+    if(!exp || typeof window.__stceTransferList !== 'function') return;
+    const list = window.__stceTransferList() || [];
+    let panel = document.getElementById('stceTransferPanel');
+    const sig = JSON.stringify(list.map(r => [r.id, r.status, r.reason, r.at, r.old ? r.old.id : '']));
+    if(panel && panel.dataset.sig === sig) return;
+    if(!panel){ panel = document.createElement('div'); panel.id = 'stceTransferPanel'; const anchor = exp.closest('.row') || exp.parentElement; anchor.parentElement.insertBefore(panel, anchor); }
+    panel.dataset.sig = sig;
+    if(!list.length){ panel.innerHTML = ''; panel.style.display = 'none'; return; }
+    panel.style.display = '';
+    const pend = list.filter(r => r.status === 'pending').length;
+    const thumb = src => src ? `<img src="${src}" data-full="1" style="width:84px;height:56px;object-fit:cover;border-radius:6px;cursor:zoom-in;border:1px solid #ddd;">` : `<div style="width:84px;height:56px;border-radius:6px;background:#eee;display:flex;align-items:center;justify-content:center;font-size:11px;">${T('مفيش صورة', 'No image')}</div>`;
+    const same = (a, b) => String(a || '').replace(/\s/g, '') === String(b || '').replace(/\s/g, '');
+    panel.innerHTML = `<div class="card" style="margin-bottom:12px;border:2px solid #3b82c4;">
+      <h3 style="margin:0 0 4px;">📲 ${T('طلبات نقل حساب لجهاز جديد', 'Account transfer requests')} (${pend} ${T('قيد المراجعة', 'pending')})</h3>
+      <div class="hint" style="margin-bottom:6px;">${T('قارن البيانات المكتوبة وصورة البطاقة بالحساب الأصلي. بعد النقل، الحساب كله (البيانات والاشتراكات والدرجات) بيروح للجهاز الجديد، والجهاز القديم ما يقدرش يدخل.', 'Compare the submitted details and ID image with the original account. After the transfer the whole account moves to the new device and the old one loses access.')}</div>
+      ${list.map(r => `<div style="padding:8px;border:1px solid #e3e8ef;border-radius:10px;margin:6px 0;background:${r.status === 'rejected' ? '#fdf3f2' : '#fff'};">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;display:flex;gap:8px;">${thumb(r.image)}<div><div class="hint">${T('الطلب (الجهاز الجديد)', 'Request (new device)')}</div>
+            <div style="font-weight:700;">${esc(r.name)} ${r.status === 'rejected' ? `<span class="badge rejected">${T('مرفوض', 'Rejected')}</span>` : `<span class="badge pending">${T('قيد المراجعة', 'Pending')}</span>`}</div>
+            <div class="hint">${esc(r.phone)} · ${esc(r.nationalId)}${r.at ? ' · ' + DT(r.at) : ''}</div></div></div>
+          <div style="flex:1;min-width:220px;display:flex;gap:8px;">${r.old ? thumb(r.old.image) : ''}<div><div class="hint">${T('الحساب الأصلي', 'Original account')}</div>
+            ${r.old ? `<div style="font-weight:700;">${esc(r.old.name)}</div>
+            <div class="hint">${esc(r.old.phone)} ${same(r.old.phone, r.phone) ? '✅' : '❌'} · ${esc(r.old.nationalId)} ${same(r.old.nationalId, r.nationalId) ? '✅' : '❌'}</div>` : `<div class="hint" style="color:#b3261e;">${T('الحساب الأصلي مش موجود (اتمسح؟)', 'Original account not found (deleted?)')}</div>`}</div></div>
+        </div>
+        ${r.status === 'rejected' ? `<div class="hint" style="color:#b3261e;">${T('سبب الرفض:', 'Reason:')} ${esc(r.reason || '—')}</div>` : ''}
+        <div style="margin-top:6px;">
+          ${r.status === 'pending' ? `<button type="button" class="btn btn-primary" data-tact="ok" data-id="${esc(r.id)}" style="margin:2px;" ${r.old ? '' : 'disabled'}>✅ ${T('انقل الحساب', 'Transfer the account')}</button>
+          <button type="button" class="btn btn-danger" data-tact="no" data-id="${esc(r.id)}" style="margin:2px;">❌ ${T('رفض', 'Reject')}</button>` : ''}
+          <button type="button" class="btn btn-ghost" data-tact="del" data-id="${esc(r.id)}" style="margin:2px;">🗑️ ${T('حذف الطلب', 'Delete request')}</button>
+        </div></div>`).join('')}</div>`;
+    panel.querySelectorAll('img[data-full]').forEach(im => im.addEventListener('click', () => { const w = window.open(); if(w) w.document.write(`<img src="${im.src}" style="max-width:100%">`); }));
+    panel.querySelectorAll('button[data-tact]').forEach(b => b.addEventListener('click', async () => {
+      const id = b.dataset.id, r = list.find(x => x.id === id); b.disabled = true;
+      try{
+        if(b.dataset.tact === 'ok'){
+          if(!confirm(T(`هيتنقل حساب «${r.old ? r.old.name : r.name}» كله للجهاز الجديد، والجهاز القديم مش هيقدر يدخل تاني. تكمل؟`, `Move ${r.old ? r.old.name : r.name}'s whole account to the new device? The old device will lose access.`))){ b.disabled = false; return; }
+          await window.__stceTransferDecide(id, 'approve');
+          alert(T('اتنقل الحساب. المتدرب يدوس «تحديث» على الجهاز الجديد ويدخل بكلمة السر بتاعته.', 'Transferred. The trainee taps “Refresh” on the new device and signs in with their password.'));
+        } else if(b.dataset.tact === 'no'){
+          const why = await askReason('transfer', ''); if(why === null){ b.disabled = false; return; }
+          await window.__stceTransferDecide(id, 'reject', why);
+        } else if(b.dataset.tact === 'del'){
+          if(!confirm(T('هيتمسح طلب النقل ده. تكمل؟', 'Delete this transfer request?'))){ b.disabled = false; return; }
+          await window.__stceTransferDecide(id, 'delete');
+        }
+      }catch(e){ console.error(e); alert(T('حصلت مشكلة. جرّب تاني.', 'Something went wrong. Try again.')); b.disabled = false; }
+    }));
+  }
+
   window.__stceOpenTraineeDelete = openDelete;
-  const tick = () => { mountOrphanBtn(); renderRegPanel(); };
+  const tick = () => { mountOrphanBtn(); renderRegPanel(); renderTransferPanel(); };
   new MutationObserver(tick).observe(document.documentElement, { childList: true, subtree: true });
   tick();
 })();
