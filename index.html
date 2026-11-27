@@ -932,7 +932,7 @@ const translations = {
     reg_email: "البريد الإلكتروني (اختياري)",
     reg_password: "كلمة السر",
     reg_password_confirm: "تأكيد كلمة السر",
-    reg_password_hint: "هتستخدم الاسم وكلمة السر دول لو دخلت المنصة تاني من نفس الجهاز.",
+    reg_password_hint: "كلمة السر دي هتتطلب منك كل مرة تفتح فيها المنصة.",
     reg_submit: "تسجيل والمتابعة",
     err_name_phone_required: "من فضلك اكتب الاسم ورقم الموبايل",
     err_password_min: "كلمة السر لازم تكون 4 حروف/أرقام على الأقل",
@@ -1513,7 +1513,7 @@ const translations = {
     reg_email: "Email (optional)",
     reg_password: "Password",
     reg_password_confirm: "Confirm Password",
-    reg_password_hint: "You will use this name and password to log in again on the same device.",
+    reg_password_hint: "You will be asked for this password every time you open the platform.",
     reg_submit: "Register & Continue",
     err_name_phone_required: "Please enter your name and mobile number",
     err_password_min: "Password must be at least 4 characters/digits",
@@ -2742,13 +2742,13 @@ async function stceTrainerLogout(reason){
   state.mediaSettings = { pexelsApiKey: '', youtubeApiKey: '' }; state.adminPassword = null;
   roleSwitchEpoch++;
   state.role = 'trainee';
-  try{ await loadMyTraineeProfile(); await loadMyRequests(); await loadProgramsForCurrentContext(); await loadMyOrgStatus(); }catch(err){ console.error(err); }
+  try{ await loadMyTraineeProfile(); await loadMyTransferReq(); await loadMyRequests(); await loadProgramsForCurrentContext(); await loadMyOrgStatus(); }catch(err){ console.error(err); }
   stopAllSpeech(); renderAll();
   if(reason === 'idle') alert(TT('اتعمل خروج من وضع المحاضر تلقائيًا لأنه مفيش نشاط من 15 دقيقة.', 'You were signed out of trainer mode after 15 minutes of inactivity.'));
 }
 function stceUpdateLogoutBtn(){
   const b = document.getElementById('stceLogoutBtn'); if(!b) return;
-  const show = !!trainerAuth.currentUser || !!(state.traineeProfile && lsGet('stce-trainee-locked') !== state.traineeProfile.id);
+  const show = !!trainerAuth.currentUser || !!(state.traineeProfile && !stceTraineeLocked());
   b.style.display = show ? '' : 'none';
   b.textContent = TT('🚪 خروج', '🚪 Sign out');
 }
@@ -2774,7 +2774,19 @@ function stceShowIdleWarn(){
   document.body.appendChild(d);
 }
 function stceHideIdleWarn(){ const d = document.getElementById('stceIdleWarn'); if(d) d.remove(); }
-// شاشة قفل حساب المتدرب بعد ما يدوس «خروج» على الجهاز ده
+// إضافة 27 نوفمبر: كلمة السر بتتطلب كل مرة المتدرب يفتح المنصة (فتحة جديدة للتاب/المتصفح؛
+// الـ Refresh في نفس التاب ما بيطلبهاش)، ما عدا الحساب اللي الأدمن مفعّله «بدون كلمة سر كل مرة» (skipLock).
+// وبعد «🚪 خروج» بتتطلب دايمًا حتى للحساب ده.
+function stceTraineeLocked(){
+  const t = state.traineeProfile;
+  if(!t || !t.password || trainerAuth.currentUser) return false;
+  if(lsGet('stce-trainee-locked') === t.id) return true;
+  if(t.skipLock === true) return false;
+  let u = null; try{ u = sessionStorage.getItem('stce-trainee-unlocked'); }catch(e){}
+  return u !== t.id;
+}
+function stceMarkUnlocked(id){ try{ sessionStorage.setItem('stce-trainee-unlocked', id); }catch(e){} lsSet('stce-trainee-locked', null); }
+// شاشة قفل حساب المتدرب (كل فتحة للمنصة، أو بعد ما يدوس «خروج»)
 function stceRenderTraineeLock(main){
   main.className = 'panel wide';
   main.innerHTML = `<div class="reg-wrap card" style="text-align:center;max-width:420px;margin:0 auto;">
@@ -2787,7 +2799,7 @@ function stceRenderTraineeLock(main){
   const go = async () => {
     const pw = (document.getElementById('stceUnlockPw').value || '').trim();
     if(!pw) return;
-    if(await sha256Hex(pw) === state.traineeProfile.password){ lsSet('stce-trainee-locked', null); renderAll(); }
+    if(await sha256Hex(pw) === state.traineeProfile.password){ stceMarkUnlocked(state.traineeProfile.id); renderAll(); }
     else document.getElementById('stceUnlockMsg').textContent = TT('كلمة السر غلط.', 'Wrong password.');
   };
   document.getElementById('stceUnlockBtn').addEventListener('click', go);
@@ -2816,7 +2828,7 @@ function stceRenderAccountReview(main){
     <label class="small" style="margin-top:8px;">${TT('الاسم', 'Name')}</label><input type="text" id="stceRvName" value="${escapeAttr(t.name || '')}">
     <label class="small">${TT('التليفون', 'Phone')}</label><input type="text" id="stceRvPhone" value="${escapeAttr(t.phone || '')}">
     <label class="small">${TT('الرقم القومي', 'National ID')}</label><input type="text" id="stceRvNid" value="${escapeAttr(t.nationalId || '')}" inputmode="numeric">
-    <label class="small">${TT('جهة العمل', 'Organization')}</label><input type="text" id="stceRvOrg" value="${escapeAttr(t.org || '')}">
+    <label class="small">${TT('الجهة التابع لها', 'Organization')} *</label><input type="text" id="stceRvOrg" value="${escapeAttr(t.org || '')}">
     <label class="small">${TT('صورة البطاقة (لو عايز تغيّرها)', 'ID image (to replace it)')}</label><input type="file" id="stceRvImg" accept="image/*">
     <div class="hint" id="stceRvMsg" style="min-height:1.2em;"></div>
     <button class="btn btn-primary" id="stceRvSend" style="margin-top:6px;">${TT('ابعت للمراجعة تاني', 'Send for review again')}</button></div>`;
@@ -2824,7 +2836,24 @@ function stceRenderAccountReview(main){
   document.getElementById('stceRvImg').addEventListener('change', async e => { const f = e.target.files && e.target.files[0]; if(f){ try{ newImg = await compressImageFile(f); }catch(err){ console.error(err); } } });
   document.getElementById('stceRvSend').addEventListener('click', async () => {
     const g = id => (document.getElementById(id).value || '').trim();
-    const patch = { name: g('stceRvName'), phone: g('stceRvPhone'), nationalId: g('stceRvNid'), org: g('stceRvOrg'), accountStatus: 'pending', rejectReason: '', resubmittedAt: Date.now() };
+    const patch = { name: g('stceRvName'), phone: stceDigits(g('stceRvPhone')), nationalId: stceDigits(g('stceRvNid')), org: g('stceRvOrg'), accountStatus: 'pending', rejectReason: '', resubmittedAt: Date.now() };
+    const rvMsg = document.getElementById('stceRvMsg');
+    if(patch.phone && !stceValidPhone(patch.phone)){ rvMsg.textContent = TT('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01.', 'The mobile number must be 11 digits starting with 01.'); return; }
+    if(patch.nationalId && !stceValidNid(patch.nationalId)){ rvMsg.textContent = TT('الرقم القومي لازم يكون 14 رقم بالظبط.', 'The national ID must be exactly 14 digits.'); return; }
+    if(!patch.org){ rvMsg.textContent = TT('الجهة التابع لها مطلوبة.', 'The organization is required.'); return; }
+    if(!newImg && !t.nationalIdImage){ rvMsg.textContent = TT('صورة البطاقة مطلوبة.', 'The ID image is required.'); return; }
+    // لو الرقم القومي أو التليفون اتغيّروا: نتأكد إنهم مش متسجلين لحساب تاني، ونحدّث البصمات.
+    if(patch.name && patch.phone && patch.nationalId && (patch.phone !== stceDigits(t.phone) || patch.nationalId !== stceDigits(t.nationalId))){
+      try{
+        const ids = await stceKeyIds(patch.nationalId, patch.phone);
+        const owners = await stceKeyOwners(fdb, ids);
+        if((owners.n && owners.n !== t.id) || (owners.p && owners.p !== t.id)){ rvMsg.textContent = TT('الرقم القومي أو رقم الموبايل ده متسجل بحساب تاني. كلّم إدارة المنصة.', 'This national ID or mobile number is registered to another account. Contact the administration.'); return; }
+        await stceWriteKeys(fdb, ids, t.id, t.orgId, owners);
+        const oldIds = await stceKeyIds(stceDigits(t.nationalId), stceDigits(t.phone));
+        if(oldIds.n !== ids.n) await stceDeleteKeysFor(fdb, t.nationalId, '', t.id).catch(e => console.warn(e));
+        if(oldIds.p !== ids.p) await stceDeleteKeysFor(fdb, '', t.phone, t.id).catch(e => console.warn(e));
+      }catch(e){ console.error(e); rvMsg.textContent = TT('ماقدرناش نبعت. جرّب تاني.', 'Could not send. Try again.'); return; }
+    }
     if(!patch.name || !patch.phone || !patch.nationalId){ document.getElementById('stceRvMsg').textContent = TT('الاسم والتليفون والرقم القومي مطلوبين.', 'Name, phone and national ID are required.'); return; }
     if(newImg) patch.nationalIdImage = newImg;
     try{ await setDoc(doc(fdb, 'trainees', t.id), patch, { merge: true }); Object.assign(state.traineeProfile, patch); renderAll(); }
@@ -2839,9 +2868,84 @@ window.__stceRegList = function(){
 };
 window.__stceRegDecide = async function(tid, status, reason){
   if(!window.__stceTrainerOK) throw new Error('not_allowed');
+  if(status === 'approved'){ const tc = (state.traineeProfiles || []).find(x => x.id === tid); if(tc && (!stceValidNid(stceDigits(tc.nationalId)) || !tc.nationalIdImage || !String(tc.org || '').trim())) throw new Error('missing_required_data'); }
   const patch = { accountStatus: status, rejectReason: status === 'rejected' ? String(reason || '') : '', reviewedAt: Date.now() };
   await setDoc(doc(trainerDb, 'trainees', tid), patch, { merge: true });
   const t = (state.traineeProfiles || []).find(x => x.id === tid); if(t) Object.assign(t, patch);
+  renderAll();
+};
+/* ===== إضافة 27 نوفمبر: طلبات نقل الحساب لجهاز جديد + بصمات المتدربين القدام ===== */
+async function loadTransferRequestsForAdmin(){
+  try{
+    const snap = state.isSuperAdmin
+      ? await getDocs(collection(trainerDb, 'transferRequests'))
+      : await getDocs(query(collection(trainerDb, 'transferRequests'), where('orgId', '==', state.myOrgId)));
+    const list = []; snap.forEach(d => list.push(d.data()));
+    state.transferRequests = list;
+  }catch(e){ console.warn('transfer requests load failed', e); state.transferRequests = []; }
+}
+// المتدربين اللي سجلوا قبل التعديل ملهمش بصمات؛ بنعملها مرة واحدة من حساب الأدمن.
+async function stceBackfillTraineeKeys(){
+  if(state.role !== 'trainer' || state.traineeProfilesLoadFailed) return;
+  let done = {}; try{ done = JSON.parse(localStorage.getItem('stce-keys-backfilled') || '{}') || {}; }catch(e){ done = {}; }
+  for(const t of (state.traineeProfiles || [])){
+    const nid = stceDigits(t.nationalId), ph = stceDigits(t.phone);
+    if(!nid || !ph) continue;
+    const sig = nid + '|' + ph;
+    if(done[t.id] === sig) continue;
+    try{
+      const ids = await stceKeyIds(nid, ph);
+      const owners = await stceKeyOwners(trainerDb, ids);
+      const free = { n: owners.n === null ? null : owners.n, p: owners.p === null ? null : owners.p };
+      // بنكتب بس البصمة الفاضية؛ لو بصمة بتاعة حساب تاني بنسيبها (تكرار قديم يتراجع يدويًا).
+      const at = Date.now();
+      if(free.n === null) await setDoc(doc(trainerDb, 'traineeKeys', ids.n), { uid: t.id, orgId: t.orgId || 'stce', kind: 'nid', at });
+      if(free.p === null) await setDoc(doc(trainerDb, 'traineeKeys', ids.p), { uid: t.id, orgId: t.orgId || 'stce', kind: 'phone', at });
+      if((free.n && free.n !== t.id) || (free.p && free.p !== t.id)) console.warn('duplicate trainee data between accounts', t.id);
+      done[t.id] = sig;
+    }catch(e){ console.warn('keys backfill stopped', e); break; }
+  }
+  try{ localStorage.setItem('stce-keys-backfilled', JSON.stringify(done)); }catch(e){}
+}
+window.__stceTransferList = function(){
+  if(!window.__stceTrainerOK) return null;
+  return (state.transferRequests || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(r => {
+    const old = (state.traineeProfiles || []).find(x => x.id === r.oldUid) || null;
+    return { id: r.uid, status: r.status || 'pending', reason: r.rejectReason || '', at: r.at || 0, name: r.name || '', phone: r.phone || '', nationalId: r.nationalId || '', org: r.org || '', image: r.nationalIdImage || '',
+      matchNid: !!r.matchNid, matchPhone: !!r.matchPhone,
+      old: old ? { id: old.id, name: old.name || '', phone: old.phone || '', nationalId: old.nationalId || '', image: old.nationalIdImage || '' } : null };
+  });
+};
+window.__stceTransferDecide = async function(newUid, action, reason){
+  if(!window.__stceTrainerOK) throw new Error('not_allowed');
+  const r = (state.transferRequests || []).find(x => x.uid === newUid);
+  if(!r) throw new Error('no_request');
+  const reqRef = doc(trainerDb, 'transferRequests', newUid);
+  if(action === 'delete'){ await deleteDoc(reqRef); state.transferRequests = state.transferRequests.filter(x => x.uid !== newUid); renderAll(); return; }
+  if(action === 'reject'){ const patch = { status: 'rejected', rejectReason: String(reason || ''), reviewedAt: Date.now() }; await setDoc(reqRef, patch, { merge: true }); Object.assign(r, patch); renderAll(); return; }
+  // نقل: نسخة من الحساب القديم برقم الجهاز الجديد، ونقل الاشتراكات والبصمات، وبعدين مسح القديم.
+  const oldSnap = await getDoc(doc(trainerDb, 'trainees', r.oldUid));
+  if(!oldSnap.exists()) throw new Error('old_account_missing');
+  const old = oldSnap.data();
+  const moved = Object.assign({}, old, { id: newUid, transferredFrom: r.oldUid, transferredAt: Date.now() });
+  await setDoc(doc(trainerDb, 'trainees', newUid), moved);
+  for(const q of (state.requests || []).filter(x => x.traineeId === r.oldUid)){
+    await setDoc(doc(trainerDb, 'requests', q.id), { traineeId: newUid }, { merge: true });
+    q.traineeId = newUid;
+  }
+  const nid = stceDigits(old.nationalId), ph = stceDigits(old.phone);
+  if(nid && ph){ const ids = await stceKeyIds(nid, ph); await stceWriteKeys(trainerDb, ids, newUid, old.orgId, await stceKeyOwners(trainerDb, ids)); }
+  await deleteDoc(doc(trainerDb, 'trainees', r.oldUid));
+  await deleteDoc(reqRef);
+  state.traineeProfiles = (state.traineeProfiles || []).filter(x => x.id !== r.oldUid).concat([moved]);
+  if(state.progressRegistry){ if(old.progress) state.progressRegistry[newUid] = old.progress; delete state.progressRegistry[r.oldUid]; }
+  state.transferRequests = state.transferRequests.filter(x => x.uid !== newUid);
+  renderAll();
+};
+window.__stceSetSkipLock = async function(tid, on){
+  if(!window.__stceTrainerOK) throw new Error('not_allowed');
+  await setDoc(doc(trainerDb, 'trainees', tid), { skipLock: !!on }, { merge: true });
+  const t = (state.traineeProfiles || []).find(x => x.id === tid); if(t) t.skipLock = !!on;
   renderAll();
 };
 // سبب رفض مقترح من الفحص التلقائي لإيصال الدفع (لو كان فيه مشكلة)
@@ -2890,6 +2994,8 @@ async function loadState(){
   if(state.role === 'trainer'){
     await loadAllTraineesForAdmin();
     await loadAllRequestsForAdmin();
+    await loadTransferRequestsForAdmin();
+    stceBackfillTraineeKeys(); // في الخلفية
     await loadProgramsForCurrentContext();
     if(state.isSuperAdmin){
       await migrateMissingOrgIds();
@@ -2898,6 +3004,7 @@ async function loadState(){
     }
   } else {
     await loadMyTraineeProfile();
+    await loadMyTransferReq();
     await loadMyRequests();
     await loadProgramsForCurrentContext();
     await loadMyOrgStatus();
@@ -3258,7 +3365,7 @@ function renderTrainee(){
     renderAuthScreen(main);
     return;
   }
-  if(state.traineeProfile.password && lsGet('stce-trainee-locked') === state.traineeProfile.id && !trainerAuth.currentUser){
+  if(stceTraineeLocked()){
     sidebar.innerHTML = '';
     stopAllSpeech();
     stceRenderTraineeLock(main);
@@ -3300,53 +3407,81 @@ function findTraineeProfileByName(name){
 
 function renderAuthScreen(main){
   main.className = 'panel wide';
-  if(state.traineeAuthView === 'choice'){
-    main.innerHTML = `
-      <div class="reg-wrap card" style="text-align:center;">
-        <h2 style="margin-top:0;">${i18n('auth_welcome')}</h2>
-        <p class="sub-text">${i18n('auth_choice_q')}</p>
-        <div class="row" style="justify-content:center;margin-top:18px;">
-          <button class="btn btn-primary" id="choiceReturning">${i18n('auth_choice_returning')}</button>
-          <button class="btn btn-ghost" id="choiceNew">${i18n('auth_choice_new')}</button>
-        </div>
-      </div>`;
-    document.getElementById('choiceReturning').addEventListener('click', () => {
-      state.traineeAuthView = 'login';
-      renderAll();
-    });
-    document.getElementById('choiceNew').addEventListener('click', () => {
-      state.traineeAuthView = 'register';
-      renderAll();
-    });
-    return;
-  }
-  main.innerHTML = `
-    <div class="reg-wrap card">
-      <div class="back-link" id="backToChoice" style="color:var(--muted);margin-bottom:4px;">${i18n('nav_back')}</div>
-      <div class="tabs">
-        <button class="tab-btn ${state.traineeAuthView==='register'?'active':''}" data-tab="register">${i18n('auth_tab_new')}</button>
-        <button class="tab-btn ${state.traineeAuthView==='login'?'active':''}" data-tab="login">${i18n('auth_tab_have')}</button>
-      </div>
-      <div id="authTabContent"></div>
-    </div>`;
-  document.getElementById('backToChoice').addEventListener('click', () => {
-    state.traineeAuthView = 'choice';
-    renderAll();
+  // تعديل 27 نوفمبر: سؤال «جديد ولا عندي حساب» اتشال. المتصفح اللي مالوش حساب بيروح على
+  // التسجيل على طول، ولو له طلب نقل حساب مفتوح بيشوف حالته.
+  if(state.myTransferReq){ stceRenderTransferStatus(main); return; }
+  main.innerHTML = `<div class="reg-wrap card"><div id="authTabContent"></div></div>`;
+  renderRegisterForm(document.getElementById('authTabContent'));
+}
+
+/* ===== إضافة 27 نوفمبر: منع تكرار التسجيل + نقل الحساب لجهاز جديد =====
+   كل رقم قومي وكل رقم تليفون ليهم «بصمة» مشفّرة (SHA-256) في traineeKeys، فيها رقم الحساب
+   صاحبها بس (من غير الرقم نفسه). لو البصمة موجودة لحساب تاني، التسجيل بيترفض، والمتدرب
+   يقدر يطلب نقل حسابه للجهاز ده (transferRequests)، والأدمن يوافق أو يرفض. */
+function stceDigits(v){
+  return String(v || '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[\s\-–—_.+]/g, '');
+}
+function stceValidNid(n){ return /^[23][0-9]{13}$/.test(n); }
+function stceValidPhone(p){ return /^01[0-9]{9}$/.test(p); }
+async function stceKeyIds(nid, phone){ return { n: 'n_' + await sha256Hex('stce-nid|' + nid), p: 'p_' + await sha256Hex('stce-ph|' + phone) }; }
+async function stceKeyOwners(db, ids){
+  const [a, b] = await Promise.all([getDoc(doc(db, 'traineeKeys', ids.n)), getDoc(doc(db, 'traineeKeys', ids.p))]);
+  return { n: a.exists() ? String(a.data().uid || '') : null, p: b.exists() ? String(b.data().uid || '') : null };
+}
+// بيكتب البصمات اللي مش موجودة أو (للأدمن) اللي محتاجة تتنقل لحساب تاني.
+async function stceWriteKeys(db, ids, uid, orgId, owners){
+  const at = Date.now();
+  if(!owners || owners.n !== uid) await setDoc(doc(db, 'traineeKeys', ids.n), { uid, orgId: orgId || 'stce', kind: 'nid', at });
+  if(!owners || owners.p !== uid) await setDoc(doc(db, 'traineeKeys', ids.p), { uid, orgId: orgId || 'stce', kind: 'phone', at });
+}
+// بيمسح بصمات حساب (بس لو لسه بتاعته هو)
+async function stceDeleteKeysFor(db, nid, phone, uid){
+  if(!nid && !phone) return;
+  const ids = await stceKeyIds(stceDigits(nid), stceDigits(phone));
+  const owners = await stceKeyOwners(db, ids);
+  if(nid && owners.n === uid) await deleteDoc(doc(db, 'traineeKeys', ids.n));
+  if(phone && owners.p === uid) await deleteDoc(doc(db, 'traineeKeys', ids.p));
+}
+async function loadMyTransferReq(){
+  state.myTransferReq = null;
+  try{
+    const myUid = fauth.currentUser ? fauth.currentUser.uid : null;
+    if(!myUid || state.traineeProfile) return;
+    const snap = await getDoc(doc(fdb, 'transferRequests', myUid));
+    if(snap.exists()) state.myTransferReq = snap.data();
+  }catch(e){ console.warn('transfer request read skipped', e); }
+}
+function stceRenderTransferStatus(main){
+  const r = state.myTransferReq, rej = r.status === 'rejected';
+  main.innerHTML = `<div class="reg-wrap card" style="text-align:center;max-width:540px;margin:0 auto;">
+    <div style="font-size:42px;">${rej ? '❌' : '📲'}</div>
+    <h2 style="margin:6px 0;">${rej ? TT('طلب نقل حسابك اترفض', 'Your account transfer request was declined') : TT('طلب نقل حسابك قيد المراجعة', 'Your account transfer request is under review')}</h2>
+    ${rej ? `<div style="background:#fbebeb;color:#8a1c14;border-radius:10px;padding:10px 12px;margin:8px 0;"><b>${TT('السبب:', 'Reason:')}</b> ${escapeHtml(r.rejectReason || TT('كلّم إدارة المنصة.', 'Contact the platform administration.'))}</div>`
+          : `<div class="sub-text">${TT('إدارة المنصة هتراجع طلبك. بعد الموافقة حسابك كله (بياناتك واشتراكاتك ودرجاتك) هيتنقل للجهاز والمتصفح دول، وهتدخل بكلمة السر بتاعتك.', 'The administration will review your request. Once approved, your whole account (details, subscriptions and scores) moves to this device and browser, and you sign in with your password.')}</div>`}
+    <div class="row" style="justify-content:center;margin-top:14px;gap:8px;">
+      ${rej ? '' : `<button class="btn btn-primary" id="stceTrRefresh">🔄 ${TT('تحديث', 'Refresh')}</button>`}
+      <button class="btn btn-ghost" id="stceTrCancel">${rej ? TT('رجوع للتسجيل', 'Back to registration') : TT('إلغاء الطلب', 'Cancel the request')}</button>
+    </div></div>`;
+  const rf = document.getElementById('stceTrRefresh');
+  if(rf) rf.addEventListener('click', async () => { await loadMyTraineeProfile(); await loadMyTransferReq(); if(state.traineeProfile){ await loadMyRequests(); await loadProgramsForCurrentContext(); await loadMyOrgStatus(); } renderAll(); });
+  document.getElementById('stceTrCancel').addEventListener('click', async () => {
+    if(!rej && !confirm(TT('هيتلغي طلب نقل الحساب. تكمل؟', 'Cancel the transfer request?'))) return;
+    try{ await deleteDoc(doc(fdb, 'transferRequests', fauth.currentUser.uid)); }catch(e){ console.error(e); }
+    state.myTransferReq = null; renderAll();
   });
-  main.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
-    state.traineeAuthView = b.dataset.tab;
-    renderAll();
-  }));
-  const content = document.getElementById('authTabContent');
-  if(state.traineeAuthView === 'login') renderLoginForm(content);
-  else renderRegisterForm(content);
 }
 
 function renderRegisterForm(main){
   main.innerHTML = `
     <h2 style="margin-top:0;">${i18n('reg_title')}</h2>
     <div class="sub-text">${i18n('reg_subtitle')}</div>
-    <label class="small">${i18n('reg_fullname')}</label>
+    <div id="stceDeviceWarn" style="background:#fff7e0;border:2px solid #e8b94a;border-radius:12px;padding:12px 14px;margin:12px 0;color:#5a4300;line-height:1.7;">
+      <div style="font-weight:800;margin-bottom:4px;">⚠️ ${TT('مهم قبل ما تسجّل', 'Important before you register')}</div>
+      <div>${TT('حسابك هيترِبط <b>بالجهاز والمتصفح اللي بتسجّل منهم دلوقتي</b>. سجّل من الجهاز والمتصفح اللي هتستخدمهم على طول، وما تغيّرهمش.', 'Your account will be tied to <b>the device and browser you are registering from now</b>. Register from the device and browser you will always use, and do not change them.')}</div>
+      <div style="margin-top:4px;">${TT('لو فتحت المنصة من <b>جهاز تاني</b>، أو من <b>متصفح تاني حتى على نفس الجهاز</b>، أو <b>مسحت بيانات المتصفح</b>، مش هتقدر تدخل على حسابك، وهتحتاج تطلب من إدارة المنصة نقل حسابك.', 'If you open the platform from <b>another device</b>, <b>another browser even on the same device</b>, or <b>clear your browser data</b>, you will not be able to reach your account and will need to ask the administration to transfer it.')}</div>
+    </div>
+    <div class="hint" style="margin-bottom:4px;">${TT('الخانات اللي عليها * إجبارية.', 'Fields marked * are required.')}</div>
+    <label class="small">${i18n('reg_fullname')} *</label>
     <input type="text" id="regName">
     <div class="hint">${i18n('reg_name_hint')}</div>
     <label class="small">${i18n('reg_cert_lang')}</label>
@@ -3354,13 +3489,13 @@ function renderRegisterForm(main){
       <option value="ar">${i18n('lang_ar')}</option>
       <option value="en">${i18n('lang_en')}</option>
     </select>
-    <label class="small">${i18n('reg_org')}</label>
+    <label class="small">${i18n('reg_org')} *</label>
     <input type="text" id="regOrg">
-    <label class="small">${i18n('reg_phone')}</label>
-    <input type="tel" id="regPhone">
-    <label class="small">${i18n('reg_national_id')}</label>
-    <input type="text" id="regNationalId" maxlength="14">
-    <label class="small">${i18n('reg_national_id_img')}</label>
+    <label class="small">${i18n('reg_phone')} *</label>
+    <input type="tel" id="regPhone" inputmode="numeric" placeholder="01xxxxxxxxx">
+    <label class="small">${i18n('reg_national_id')} *</label>
+    <input type="text" id="regNationalId" maxlength="20" inputmode="numeric" placeholder="${TT('14 رقم', '14 digits')}">
+    <label class="small">${i18n('reg_national_id_img')} *</label>
     <div class="upload-box" id="nationalIdUploadBox">
       <div id="nationalIdUploadPrompt">${i18n('upload_tap_image')}</div>
       <img id="nationalIdUploadPreview" style="display:none;">
@@ -3368,14 +3503,21 @@ function renderRegisterForm(main){
     <input type="file" id="nationalIdFileInput" accept="image/*" style="display:none;">
     <label class="small">${i18n('reg_email')}</label>
     <input type="email" id="regEmail">
-    <label class="small">${i18n('reg_password')}</label>
+    <label class="small">${i18n('reg_password')} *</label>
     <input type="password" id="regPassword">
-    <label class="small">${i18n('reg_password_confirm')}</label>
+    <label class="small">${i18n('reg_password_confirm')} *</label>
     <input type="password" id="regPasswordConfirm">
     <div class="hint">${i18n('reg_password_hint')}</div>
-    <div class="row" style="margin-top:20px;">
-      <button class="btn btn-primary" id="regSubmit">${i18n('reg_submit')}</button>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-weight:700;cursor:pointer;">
+      <input type="checkbox" id="regDeviceAck" style="width:auto;margin-top:4px;">
+      <span>${TT('فهمت، وده الجهاز والمتصفح اللي هستخدمهم', 'I understand, and this is the device and browser I will use')}</span>
+    </label>
+    <div id="regMsg" style="margin-top:10px;"></div>
+    <div class="row" style="margin-top:12px;">
+      <button class="btn btn-primary" id="regSubmit" disabled>${i18n('reg_submit')}</button>
     </div>`;
+  const ackBox = document.getElementById('regDeviceAck');
+  ackBox.addEventListener('change', () => { document.getElementById('regSubmit').disabled = !ackBox.checked; });
   let nationalIdImage = null;
   const nidBox = document.getElementById('nationalIdUploadBox');
   const nidInput = document.getElementById('nationalIdFileInput');
@@ -3392,33 +3534,74 @@ function renderRegisterForm(main){
     }catch(e){ console.error(e); alert(i18n('err_image_read')); }
   });
 
+  const regMsg = (html, bad) => { const m = document.getElementById('regMsg'); if(m) m.innerHTML = html ? `<div style="border-radius:10px;padding:10px 12px;${bad === false ? 'background:#e5f4e4;color:#1d5b26;' : 'background:#fbebeb;color:#8a1c14;'}">${html}</div>` : ''; };
   document.getElementById('regSubmit').addEventListener('click', async () => {
+    const btn = document.getElementById('regSubmit');
     const name = document.getElementById('regName').value.trim();
     const certLang = document.getElementById('regCertLang').value;
     const org = document.getElementById('regOrg').value.trim();
-    const phone = document.getElementById('regPhone').value.trim();
-    const nationalId = document.getElementById('regNationalId').value.trim();
+    const phone = stceDigits(document.getElementById('regPhone').value);
+    const nationalId = stceDigits(document.getElementById('regNationalId').value);
     const email = document.getElementById('regEmail').value.trim();
     const password = document.getElementById('regPassword').value;
     const passwordConfirm = document.getElementById('regPasswordConfirm').value;
-    if(!name || !phone){ alert(i18n('err_name_phone_required')); return; }
-    if(!password || password.length < 4){ alert(i18n('err_password_min')); return; }
-    if(password !== passwordConfirm){ alert(i18n('err_password_mismatch')); return; }
-    if(!fauth.currentUser){ alert(i18n('err_db_not_ready')); return; }
-    // معرّف حساب المتدرب هو نفسه uid الدخول المجهول بتاع الجهاز ده، عشان قاعدة
-    // الحماية تضمن إن الجهاز ده بس هو اللي يقدر يوصل للبيانات دي تاني (مش أي
-    // جهاز تاني، حتى لو حد يعرف الاسم وكلمة السر). مينفعش نتأكد إن الاسم متكرر
-    // مع متدربين تانيين هنا زي الأول، لأن نفس قاعدة الحماية دي بتمنعنا نشوف
-    // بيانات أي حد تاني أصلًا - وده هو المطلوب أمنيًا.
-    state.traineeProfile = {
-      id: fauth.currentUser.uid, name, certLang, org, phone, nationalId, nationalIdImage, email, password: await sha256Hex(password),
-      orgId: getOrgIdFromUrl(),
-      registeredAt: Date.now(),
-      accountStatus: 'pending' // إضافة: المتدرب الجديد ما يشوفش البرامج غير بعد ما المحاضر يقبل بياناته
-    };
-    await saveProfile();
-    state.traineeView = 'programs';
-    renderAll();
+    // تعديل 27 نوفمبر: الاسم والتليفون والرقم القومي وصورة البطاقة وكلمة السر إجباريين.
+    const missing = [];
+    if(!name) missing.push(i18n('reg_fullname'));
+    if(!org) missing.push(i18n('reg_org'));
+    if(!phone) missing.push(i18n('reg_phone'));
+    if(!nationalId) missing.push(i18n('reg_national_id'));
+    if(!nationalIdImage) missing.push(i18n('reg_national_id_img'));
+    if(!password) missing.push(i18n('reg_password'));
+    if(missing.length){ regMsg(TT('ناقص: ', 'Missing: ') + missing.map(escapeHtml).join('، ')); return; }
+    if(!stceValidPhone(phone)){ regMsg(TT('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01.', 'The mobile number must be 11 digits starting with 01.')); return; }
+    if(!stceValidNid(nationalId)){ regMsg(TT('الرقم القومي لازم يكون 14 رقم بالظبط (بيبدأ بـ 2 أو 3).', 'The national ID must be exactly 14 digits (starting with 2 or 3).')); return; }
+    if(password.length < 4){ regMsg(escapeHtml(i18n('err_password_min'))); return; }
+    if(password !== passwordConfirm){ regMsg(escapeHtml(i18n('err_password_mismatch'))); return; }
+    if(!document.getElementById('regDeviceAck').checked){ regMsg(TT('علّم على «فهمت» الأول.', 'Tick “I understand” first.')); return; }
+    if(!fauth.currentUser){ regMsg(escapeHtml(i18n('err_db_not_ready'))); return; }
+    const myUid = fauth.currentUser.uid;
+    const orgId = getOrgIdFromUrl();
+    btn.disabled = true; regMsg(TT('⏳ لحظة…', '⏳ One moment…'), false);
+    try{
+      // منع التكرار: الرقم القومي أو التليفون متسجلين لحساب تاني؟
+      const ids = await stceKeyIds(nationalId, phone);
+      const owners = await stceKeyOwners(fdb, ids);
+      const otherN = owners.n && owners.n !== myUid, otherP = owners.p && owners.p !== myUid;
+      if(otherN || otherP){
+        const what = otherN && otherP ? TT('الرقم القومي ورقم الموبايل دول متسجلين', 'This national ID and mobile number are registered')
+          : otherN ? TT('الرقم القومي ده متسجل', 'This national ID is registered') : TT('رقم الموبايل ده متسجل', 'This mobile number is registered');
+        regMsg(`<b>${what} ${TT('بحساب تاني على المنصة.', 'to another account on the platform.')}</b><br>${TT('لو ده حسابك وغيّرت الجهاز أو المتصفح، اطلب نقل حسابك للجهاز ده، وإدارة المنصة هتراجع الطلب. ولو مش حسابك، كلّم إدارة المنصة.', 'If this is your account and you changed device or browser, request to move it to this device and the administration will review it. If it is not yours, contact the administration.')}
+          <div style="margin-top:8px;"><button type="button" class="btn btn-primary" id="regTransferBtn">📲 ${TT('اطلب نقل حسابي للجهاز ده', 'Move my account to this device')}</button></div>`);
+        btn.disabled = false;
+        document.getElementById('regTransferBtn').addEventListener('click', async (ev) => {
+          ev.target.disabled = true;
+          const req = { uid: myUid, orgId, oldUid: otherN ? owners.n : owners.p, matchNid: !!otherN, matchPhone: !!otherP,
+            name, phone, nationalId, nationalIdImage, org, email, status: 'pending', at: Date.now() };
+          try{ await setDoc(doc(fdb, 'transferRequests', myUid), req); state.myTransferReq = req; renderAll(); }
+          catch(e){ console.error(e); ev.target.disabled = false; alert(TT('ماقدرناش نبعت الطلب. جرّب تاني.', 'Could not send the request. Try again.')); }
+        });
+        return;
+      }
+      await stceWriteKeys(fdb, ids, myUid, orgId, owners);
+      const profile = {
+        id: myUid, name, certLang, org, phone, nationalId, nationalIdImage, email, password: await sha256Hex(password),
+        orgId,
+        registeredAt: Date.now(),
+        accountStatus: 'pending' // المتدرب الجديد ما يشوفش البرامج غير بعد ما المحاضر يقبل بياناته
+      };
+      await setDoc(doc(fdb, 'trainees', myUid), profile);
+      state.traineeProfile = profile;
+      state.traineeProfiles = [profile];
+      try{ localStorage.setItem('stce-current-trainee-id', myUid); }catch(e){}
+      stceMarkUnlocked(myUid); // لسه مسجّل حالًا، فمش محتاج يكتب كلمة السر دلوقتي
+      state.traineeView = 'programs';
+      renderAll();
+    }catch(e){
+      console.error(e);
+      btn.disabled = false;
+      regMsg(TT('ماقدرناش نسجّل بياناتك دلوقتي. اتأكد من النت وجرّب تاني.', 'We could not register you right now. Check your connection and try again.'));
+    }
   });
 }
 
@@ -4109,6 +4292,7 @@ function renderTraineesAdmin(main){
           </div>
           <div class="row" style="flex-wrap:wrap;gap:8px;">
             <button class="btn btn-ghost reset-password-btn" data-tid="${t.id}">${i18n('btn_reset_password')}</button>
+            <button class="btn btn-ghost skip-lock-btn" data-tid="${t.id}" data-on="${t.skipLock ? '1' : ''}" title="${TT('الحساب ده بيدخل من غير كلمة سر كل مرة (إلا بعد «خروج»)', 'This account opens without the password each time (except after Sign out)')}">${t.skipLock ? TT('🔓 بدون كلمة سر كل مرة: مفعّل', '🔓 No password each time: ON') : TT('🔒 بدون كلمة سر كل مرة', '🔒 No password each time')}</button>
             <button class="btn btn-ghost reset-device-btn" data-tid="${t.id}">${i18n('btn_reset_device')}</button>
           </div>
         </div>
@@ -4132,6 +4316,13 @@ function renderTraineesAdmin(main){
     document.getElementById('traineeNoMatch').style.display = (cards.length && !anyVisible) ? '' : 'none';
   });
   document.getElementById('exportTraineesCsvBtn').addEventListener('click', () => exportTraineesCsv(sorted));
+  main.querySelectorAll('.skip-lock-btn').forEach(b => b.addEventListener('click', async () => {
+    const t = state.traineeProfiles.find(x => x.id === b.dataset.tid); if(!t) return;
+    const on = !b.dataset.on;
+    if(on && !confirm(TT(`حساب «${t.name}» هيدخل من غير ما يكتب كلمة السر كل مرة. فعّلها لحسابك إنت بس. تكمل؟`, `${t.name}'s account will open without typing the password each time. Only turn this on for your own account. Continue?`))) return;
+    b.disabled = true;
+    try{ await window.__stceSetSkipLock(t.id, on); }catch(e){ console.error(e); alert(i18n('err_generic_retry')); b.disabled = false; }
+  }));
   main.querySelectorAll('.reset-password-btn').forEach(b => b.addEventListener('click', async () => {
     const t = state.traineeProfiles.find(x => x.id === b.dataset.tid);
     if(!t) return;
@@ -4189,6 +4380,8 @@ window.__stceTraineeDelete = async function(tid, rids, deleteAccount){
   try{ n = await stceDeleteRequestDocs(rids); }
   catch(e){ renderAll(); const e2 = new Error('request_delete_failed'); e2.done = n; e2.cause = e; throw e2; }
   if(deleteAccount){
+    const tDel = (state.traineeProfiles || []).find(x => x.id === tid);
+    if(tDel){ try{ await stceDeleteKeysFor(trainerDb, tDel.nationalId, tDel.phone, tid); }catch(e){ console.warn('trainee keys delete skipped', e); } }
     await deleteDoc(doc(trainerDb, 'trainees', tid));
     state.traineeProfiles = (state.traineeProfiles || []).filter(x => x.id !== tid);
     if(state.progressRegistry) delete state.progressRegistry[tid];
@@ -8493,6 +8686,7 @@ document.getElementById('stceLogoutBtn').addEventListener('click', async () => {
   if(state.traineeProfile){
     if(!confirm(TT('هتخرج من حسابك على الجهاز ده. عشان ترجع هتحتاج كلمة السر. تكمل؟', 'You will be signed out on this device and will need your password to come back. Continue?'))) return;
     lsSet('stce-trainee-locked', state.traineeProfile.id);
+    try{ sessionStorage.removeItem('stce-trainee-unlocked'); }catch(e){}
     stopAllSpeech(); renderAll();
   }
 });
