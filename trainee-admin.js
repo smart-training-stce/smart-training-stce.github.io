@@ -231,7 +231,8 @@
             <div class="hint">${esc(r.old.phone)} ${same(r.old.phone, r.phone) ? '✅' : '❌'} · ${esc(r.old.nationalId)} ${same(r.old.nationalId, r.nationalId) ? '✅' : '❌'}</div>` : `<div class="hint" style="color:#b3261e;">${T('الحساب الأصلي مش موجود (اتمسح؟)', 'Original account not found (deleted?)')}</div>`}</div></div>
         </div>
         ${r.status === 'rejected' ? `<div class="hint" style="color:#b3261e;">${T('سبب الرفض:', 'Reason:')} ${esc(r.reason || '—')}</div>` : ''}
-        <div style="margin-top:6px;">
+        <div style="margin-top:8px;padding-top:8px;border-top:2px dashed #c9d6e6;">
+          ${r.status === 'pending' && r.old ? `<div class="hint" style="margin-bottom:4px;color:#1d3f6e;">${T(`القرار هنا على الطلب كله: «انقل الحساب» معناها إن حساب «${esc(r.old.name)}» يتنقل للجهاز اللي بعت الطلب باسم «${esc(r.name)}».`, `This decision applies to the whole request: “Transfer” moves ${esc(r.old.name)}'s account to the device that sent the request as ${esc(r.name)}.`)}</div>` : ''}
           ${r.status === 'pending' ? `<button type="button" class="btn btn-primary" data-tact="ok" data-id="${esc(r.id)}" style="margin:2px;" ${r.old ? '' : 'disabled'}>✅ ${T('انقل الحساب', 'Transfer the account')}</button>
           <button type="button" class="btn btn-danger" data-tact="no" data-id="${esc(r.id)}" style="margin:2px;">❌ ${T('رفض', 'Reject')}</button>` : ''}
           <button type="button" class="btn btn-ghost" data-tact="del" data-id="${esc(r.id)}" style="margin:2px;">🗑️ ${T('حذف الطلب', 'Delete request')}</button>
