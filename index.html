@@ -4054,9 +4054,12 @@ function renderTrainerSidebar(sidebar){
     state.trainerView = 'dashboard';
     renderAll();
   });
-  document.getElementById('traineesNavItem').addEventListener('click', () => {
+  document.getElementById('traineesNavItem').addEventListener('click', async () => {
     state.trainerView = 'trainees';
     renderAll();
+    // إضافة: كل ما تفتح شاشة المتدربين بتجيب أحدث تسجيلات وطلبات نقل حساب من غير Refresh.
+    try{ await loadAllTraineesForAdmin(); await loadTransferRequestsForAdmin(); }catch(e){ console.warn(e); }
+    if(state.trainerView === 'trainees') renderAll();
   });
   const clientsNavItem = document.getElementById('clientsNavItem');
   if(clientsNavItem) clientsNavItem.addEventListener('click', () => {
