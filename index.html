@@ -9135,7 +9135,13 @@ document.getElementById('replayIntroBtn').addEventListener('click', startIntro);
  * "⚙️ صوت AI". Otherwise any trainee's first-time choice on a new device
  * would silently change the narrator voice for everyone else too.
  */
+// أصوات Gemini / AI Studio الحريمي المعروفة (الصوت المتخزّن لشرح الوحدات والانترو).
+const STCE_GEMINI_FEMALE = /kira|kore|zephyr|leda|aoede|callirrhoe|autonoe|despina|erinome|laomedeia|achernar|gacrux|pulcherrima|vindemiatrix|sulafat/i;
 function stceDerivedVoiceGender(){
+  // الأولوية للصوت المتخزّن (Gemini) لأنه اللي المتدرب بيسمعه في الانترو وشرح الوحدات.
+  const gm = state.geminiTts || null;
+  const gName = gm ? String(gm.voiceName || gm.voice || '') : '';
+  if(gName) return STCE_GEMINI_FEMALE.test(gName) ? 'female' : 'male';
   const t = state.ttsSettings || {};
   const prov = t.provider || (t.azureKey && t.azureRegion ? 'azure' : (t.apiKey ? 'elevenlabs' : 'browser'));
   const v = (prov === 'elevenlabs') ? (t.voiceId || DEFAULT_VOICE_ID) : (t.azureVoice || DEFAULT_AZURE_VOICE);
