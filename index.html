@@ -33,7 +33,7 @@ document.addEventListener('click', function(e){
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="STCE">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;700;800&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;700;800;900&family=IBM+Plex+Mono:wght@500&family=Amiri:wght@700&family=Reem+Kufi:wght@700&family=Anton&family=Great+Vibes&family=Tinos:wght@700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -2742,7 +2742,7 @@ async function stceTrainerLogout(reason){
   state.mediaSettings = { pexelsApiKey: '', youtubeApiKey: '' }; state.adminPassword = null;
   roleSwitchEpoch++;
   state.role = 'trainee';
-  try{ await loadMyTraineeProfile(); await loadMyTransferReq(); await loadMyRequests(); await loadProgramsForCurrentContext(); await loadMyOrgStatus(); }catch(err){ console.error(err); }
+  try{ await loadMyTraineeProfile(); await loadMyTransferReq(); await loadMyRequests(); await loadProgramsForCurrentContext(); await loadMyOrgStatus(); await loadMyAttempts(); }catch(err){ console.error(err); }
   stopAllSpeech(); renderAll();
   if(reason === 'idle') alert(TT('اتعمل خروج من وضع المحاضر تلقائيًا لأنه مفيش نشاط من 15 دقيقة.', 'You were signed out of trainer mode after 15 minutes of inactivity.'));
 }
@@ -2902,7 +2902,7 @@ async function stceBackfillTraineeKeys(){
       if(free.n === null) await setDoc(doc(trainerDb, 'traineeKeys', ids.n), { uid: t.id, orgId: t.orgId || 'stce', kind: 'nid', at });
       if(free.p === null) await setDoc(doc(trainerDb, 'traineeKeys', ids.p), { uid: t.id, orgId: t.orgId || 'stce', kind: 'phone', at });
       if((free.n && free.n !== t.id) || (free.p && free.p !== t.id)) console.warn('duplicate trainee data between accounts', t.id);
-      done[t.id] = sig;
+      else done[t.id] = sig; // بنعلّمه خلصان بس لو البصمتين بقوا بتوعه (لو حساب تاني ماسكهم نرجع نحاول بعدين)
     }catch(e){ console.warn('keys backfill stopped', e); break; }
   }
   try{ localStorage.setItem('stce-keys-backfilled', JSON.stringify(done)); }catch(e){}
@@ -3008,6 +3008,7 @@ async function loadState(){
     await loadMyRequests();
     await loadProgramsForCurrentContext();
     await loadMyOrgStatus();
+    await loadMyAttempts();
   }
 
   // The shared progress registry (used by the trainer/admin views) is just
@@ -3579,7 +3580,7 @@ function renderRegisterForm(main){
           const req = { uid: myUid, orgId, oldUid: otherN ? owners.n : owners.p, matchNid: !!otherN, matchPhone: !!otherP,
             name, phone, nationalId, nationalIdImage, org, email, status: 'pending', at: Date.now() };
           try{ await setDoc(doc(fdb, 'transferRequests', myUid), req); state.myTransferReq = req; renderAll(); }
-          catch(e){ console.error(e); ev.target.disabled = false; alert(TT('ماقدرناش نبعت الطلب. جرّب تاني.', 'Could not send the request. Try again.')); }
+          catch(e){ console.error(e); ev.target.disabled = false; alert(TT('ماقدرناش نبعت الطلب. جرّب تاني.', 'Could not send the request. Try again.') + ((e && e.code) ? ' (' + e.code + ')' : '')); }
         });
         return;
       }
@@ -3600,7 +3601,7 @@ function renderRegisterForm(main){
     }catch(e){
       console.error(e);
       btn.disabled = false;
-      regMsg(TT('ماقدرناش نسجّل بياناتك دلوقتي. اتأكد من النت وجرّب تاني.', 'We could not register you right now. Check your connection and try again.'));
+      regMsg(TT('ماقدرناش نسجّل بياناتك دلوقتي. اتأكد من النت وجرّب تاني.', 'We could not register you right now. Check your connection and try again.') + ((e && e.code) ? ' (' + escapeHtml(e.code) + ')' : ''));
     }
   });
 }
@@ -3656,7 +3657,9 @@ function renderProgramsScreen(main){
         actionHtml = `<div class="badge approved">${i18n('badge_approved')}${approvedNote}</div>
           <button class="btn btn-primary enter-btn" data-pid="${p.id}">${i18n('btn_enter_program')}</button>`;
       }
-      if(isProgramComplete(p)){
+      actionHtml += stceFinalCardHtml(p);
+      // تعديل 28 نوفمبر: الشهادة بعد النجاح في الاختبار النهائي بس
+      if(stcePassedFinal(p)){
         actionHtml += `<button class="btn btn-ghost cert-btn" data-pid="${p.id}">${i18n('btn_download_cert')}</button>`;
       }
     }
@@ -3690,11 +3693,12 @@ function renderProgramsScreen(main){
     state.traineeView = 'program';
     renderAll();
   }));
+  stceWireFinalButtons(main);
   main.querySelectorAll('.cert-btn').forEach(b => b.addEventListener('click', (e) => {
     const p = findProgram(b.dataset.pid);
     e.target.disabled = true;
     e.target.textContent = i18n('cert_preparing');
-    exportCertificatePDF(p).finally(() => {
+    exportCertificatePDF(p, stceCertExtra(state.traineeProfile, stceFinalAttempt(p))).finally(() => {
       e.target.disabled = false;
       e.target.textContent = i18n('btn_download_cert');
     });
@@ -3889,8 +3893,8 @@ function renderTraineeProgramMain(main){
       <div class="content-text">${escapeHtml(localized(m.content, state.lang))}</div>
       ${moduleVideoHtml(m)}
       <div class="row" style="margin-top:22px;">
-        <button class="btn btn-primary" id="markDoneBtn">${done ? i18n('mark_done_done') : i18n('mark_done_todo')}</button>
-        ${m.quiz.length ? `<button class="btn btn-ghost" id="startQuizBtn">${i18n('btn_start_quiz')}</button>` : ''}
+        ${(m.quiz.length && !done) ? (stceUnitQuizState(p, m) === 'study' ? `<button class="btn btn-primary" id="markDoneBtn">✔️ ${TT('خلصت مذاكرة الوحدة', 'I finished studying this unit')}</button>` : '') : `<button class="btn btn-primary" id="markDoneBtn">${done ? i18n('mark_done_done') : i18n('mark_done_todo')}</button>`}
+        ${stceUnitQuizControls(p, m)}
         <button class="btn btn-ghost" id="speakBtn">${i18n('btn_listen_explain')}</button>
         <button class="btn btn-ghost" id="downloadPdfBtn">${i18n('btn_download_unit_pdf')}</button>
         ${(typeof window.__stceModule3DGetTemplateKey === 'function' && window.__stceModule3DGetTemplateKey(localized(m.title, state.lang), m)) ? `<button class="btn btn-ghost" id="view3DBtn">${i18n('btn_view_3d_model')}</button>` : ''}
@@ -3913,14 +3917,20 @@ function renderTraineeProgramMain(main){
     document.getElementById('chatPanel').classList.remove('hidden');
     sendChatMessage(btn.dataset.prompt);
   }));
-  document.getElementById('markDoneBtn').addEventListener('click', async () => {
+  const mdBtn = document.getElementById('markDoneBtn');
+  if(mdBtn) mdBtn.addEventListener('click', async () => {
+    // تعديل 28 نوفمبر: الوحدة اللي ليها اختبار بتتعلّم «ذاكرها» بس، وبتخلص بعد اختبارها.
+    if(m.quiz.length && !done){
+      if(!confirm(TT('هتبلّغ الإدارة إنك خلصت مذاكرة الوحدة، وهيبعتولك اختبارها. تكمل؟', 'This tells the administration you finished studying, and they will send you the unit test. Continue?'))) return;
+      await recordProgressShared(key, { studied: true, studiedAt: Date.now(), programTitle: p.title, moduleTitle: localized(m.title, state.lang) });
+      renderAll(); return;
+    }
     if(!state.progress.completed.includes(key)) state.progress.completed.push(key);
     await recordProgressShared(key, { completed: true, programTitle: p.title, moduleTitle: localized(m.title, state.lang) });
     await saveProgress();
     renderAll();
   });
-  const qb = document.getElementById('startQuizBtn');
-  if(qb) qb.addEventListener('click', () => renderTraineeQuiz(main, p, m, key));
+  stceWireUnitQuizControls(main, p, m);
   document.getElementById('downloadPdfBtn').addEventListener('click', (e) => {
     e.target.disabled = true;
     e.target.textContent = i18n('cert_preparing');
@@ -4001,6 +4011,594 @@ function renderTraineeQuiz(main, p, m, key){
     renderSidebarOnly();
   });
 }
+
+
+/* ============================================================================
+   الاختبارات والشهادة (إضافة 28 نوفمبر)
+   - اختبار الوحدة: المتدرب يذاكر ويدوس «خلصت»، والأدمن يبعتله الاختبار
+     (trainees/{id}.exams['pid:mid'])، ومحاولة واحدة بس، سؤال في الشاشة و60 ثانية
+     ومن غير رجوع. بعدها يشوف درجته والإجابات الصح.
+   - الاختبار النهائي: الأدمن يحدد الموعد (من/لحد) وعدد الأسئلة
+     (trainees/{id}.exams['pid:final'])، أسئلة عشوائية من كل الوحدات، والنجاح 60%.
+   - كل محاولة بتتحفظ نسخة ثابتة في examAttempts/{tid_pid_part} (الأسئلة والإجابات)،
+     ومنها التقرير والشهادة.
+   ============================================================================ */
+const STCE_Q_SECONDS = 60;
+const STCE_PASS_PCT = 60;
+function stceUnitQuizSize(p){ return Math.max(1, Number(p && p.unitQuizSize) || 5); }
+function stceFinalDefaultCount(p){ return Math.max(1, Number(p && p.finalCount) || 40); }
+function stceExamKey(pid, part){ return pid + ':' + part; }
+function stceAttemptId(tid, pid, part){ return tid + '_' + pid + '_' + part; }
+function stceShuffle(a){ const b = a.slice(); for(let i = b.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+function stceGrade(pct){
+  if(pct >= 85) return TT('ممتاز', 'Excellent');
+  if(pct >= 75) return TT('جيد جدًا', 'Very good');
+  if(pct >= 65) return TT('جيد', 'Good');
+  if(pct >= STCE_PASS_PCT) return TT('مقبول', 'Pass');
+  return TT('راسب', 'Fail');
+}
+function stceFmtDT(ms){ if(!ms) return '—'; try{ return new Date(ms).toLocaleString(TT('ar-EG', 'en-GB'), { dateStyle: 'medium', timeStyle: 'short' }); }catch(e){ return String(new Date(ms)); } }
+function stceMyExams(){ return (state.traineeProfile && state.traineeProfile.exams) || {}; }
+
+// محاولات المتدرب نفسه (بتتحمّل مع الدخول)
+async function loadMyAttempts(){
+  state.myAttempts = {};
+  try{
+    const myUid = fauth.currentUser ? fauth.currentUser.uid : null;
+    if(!myUid || !state.traineeProfile) return;
+    const snap = await getDocs(query(collection(fdb, 'examAttempts'), where('tid', '==', myUid)));
+    snap.forEach(d => { const a = d.data(); state.myAttempts[a.id || d.id] = a; });
+  }catch(e){ console.warn('attempts load failed', e); }
+}
+
+// حالة اختبار الوحدة للمتدرب الحالي
+function stceUnitQuizState(p, m){
+  if(!m.quiz || !m.quiz.length) return 'none';
+  const t = state.traineeProfile; if(!t) return 'none';
+  const a = (state.myAttempts || {})[stceAttemptId(t.id, p.id, m.id)];
+  if(a && a.status === 'submitted') return 'done';
+  if(a && a.status === 'started') return 'inprogress';
+  if(stceMyExams()[stceExamKey(p.id, m.id)]) return 'released';
+  const pr = ((state.progressRegistry || {})[t.id] || {})[p.id + ':' + m.id] || {};
+  return pr.studied ? 'waiting' : 'study';
+}
+
+// زراير اختبار الوحدة جوه صفحة الوحدة
+function stceUnitQuizControls(p, m){
+  const st = stceUnitQuizState(p, m);
+  const t = state.traineeProfile;
+  if(st === 'none') return '';
+  if(st === 'study') return '';
+  if(st === 'waiting') return `<span class="badge pending" style="align-self:center;">⏳ ${TT('مستني اختبار الوحدة من الإدارة', 'Waiting for the unit test from the administration')}</span>`;
+  if(st === 'released') return `<button class="btn btn-primary" id="stceStartUnitQuiz">📝 ${TT('ابدأ اختبار الوحدة', 'Start the unit test')}</button>`;
+  if(st === 'inprogress') return `<button class="btn btn-primary" id="stceStartUnitQuiz">📝 ${TT('كمّل اختبار الوحدة', 'Continue the unit test')}</button>`;
+  const a = state.myAttempts[stceAttemptId(t.id, p.id, m.id)];
+  return `<button class="btn btn-ghost" id="stceReviewUnitQuiz">✅ ${TT('اتحل', 'Done')}: ${a.score} ${TT('من', 'of')} ${a.total} · ${TT('شوف الإجابات', 'See answers')}</button>`;
+}
+function stceWireUnitQuizControls(main, p, m){
+  const s = document.getElementById('stceStartUnitQuiz');
+  if(s) s.addEventListener('click', () => {
+    const n = Math.min(stceUnitQuizSize(p), m.quiz.length);
+    const st = stceUnitQuizState(p, m);
+    if(st === 'released' && !confirm(TT(`اختبار الوحدة ${n} سؤال، كل سؤال ليه ${STCE_Q_SECONDS} ثانية، ومش هتقدر ترجع لسؤال عدّى. ومحاولة واحدة بس. تبدأ؟`, `The unit test has ${n} questions, ${STCE_Q_SECONDS} seconds each, no going back, and one attempt only. Start?`))) return;
+    stceRunExam(main, p, m.id);
+  });
+  const r = document.getElementById('stceReviewUnitQuiz');
+  if(r) r.addEventListener('click', () => stceShowResult(main, p, state.myAttempts[stceAttemptId(state.traineeProfile.id, p.id, m.id)], true));
+}
+
+// اختيار أسئلة المحاولة (نسخة ثابتة)
+function stceSnapQuestion(q, m, mi){
+  return { id: q.id, mid: m.id, unit: (mi + 1) + '. ' + localized(m.title, state.lang), q: localized(q.question, state.lang), options: (localized(q.options, state.lang) || []).map(String), correct: Number(q.correct) || 0 };
+}
+function stceBuildQuestions(p, part, count){
+  if(part !== 'final'){
+    const mi = p.modules.findIndex(x => x.id === part); const m = p.modules[mi];
+    return stceShuffle(m.quiz || []).slice(0, Math.min(stceUnitQuizSize(p), (m.quiz || []).length)).map(q => stceSnapQuestion(q, m, mi));
+  }
+  // النهائي: بنفضّل الأسئلة اللي المتدرب ما شافهاش في اختبارات الوحدات
+  const seen = new Set();
+  Object.values(state.myAttempts || {}).forEach(a => { if(a && a.pid === p.id && a.part !== 'final') (a.questions || []).forEach(q => seen.add(q.id)); });
+  const pool = [];
+  p.modules.forEach((m, mi) => (m.quiz || []).forEach(q => pool.push(stceSnapQuestion(q, m, mi))));
+  const fresh = stceShuffle(pool.filter(q => !seen.has(q.id))), old = stceShuffle(pool.filter(q => seen.has(q.id)));
+  return fresh.concat(old).slice(0, Math.min(count, pool.length));
+}
+
+// المشغّل: سؤال واحد في الشاشة، 60 ثانية، من غير رجوع، وكل إجابة بتتحفظ فورًا
+let stceExamTimer = null;
+async function stceRunExam(main, p, part){
+  const t = state.traineeProfile; if(!t) return;
+  const aid = stceAttemptId(t.id, p.id, part);
+  const ref = doc(fdb, 'examAttempts', aid);
+  let a = (state.myAttempts || {})[aid];
+  stopAllSpeech();
+  main.className = 'panel';
+  main.innerHTML = `<div class="card"><div class="hint">⏳ ${TT('بنجهّز الاختبار…', 'Preparing the test…')}</div></div>`;
+  try{
+    if(!a){
+      const g = stceMyExams()[stceExamKey(p.id, part)] || {};
+      const qs = stceBuildQuestions(p, part, Number(g.count) || stceFinalDefaultCount(p));
+      if(!qs.length){ main.innerHTML = `<div class="card"><div class="empty">${TT('مفيش أسئلة للاختبار ده لسه. كلّم الإدارة.', 'No questions for this test yet. Contact the administration.')}</div></div>`; return; }
+      const mi = p.modules.findIndex(x => x.id === part);
+      a = { id: aid, tid: t.id, pid: p.id, part, kind: part === 'final' ? 'final' : 'unit', orgId: t.orgId || 'stce',
+        name: t.name || '', programTitle: p.title || '', partTitle: part === 'final' ? TT('الاختبار النهائي', 'Final exam') : ((mi + 1) + '. ' + localized(p.modules[mi].title, state.lang)),
+        status: 'started', questions: qs, answers: [], idx: 0, qStartedAt: Date.now(), startedAt: Date.now(), perQ: STCE_Q_SECONDS };
+      await setDoc(ref, a);
+      state.myAttempts[aid] = a;
+    }
+  }catch(e){
+    console.error(e);
+    main.innerHTML = `<div class="card"><div class="empty">${TT('ماقدرناش نبدأ الاختبار. لو الموعد مش دلوقتي أو الاختبار اتقفل، كلّم الإدارة.', 'Could not start the test. If it is outside the allowed time or was closed, contact the administration.')}${e && e.code ? ' (' + escapeHtml(e.code) + ')' : ''}</div></div>`;
+    return;
+  }
+  // لو رجع بعد ما قفل الصفحة: السؤال اللي وقته عدّى بيتحسب «انتهى الوقت»
+  const answers = (a.answers || []).slice();
+  let idx = Number(a.idx) || 0;
+  let qStart = Number(a.qStartedAt) || Date.now();
+  while(idx < a.questions.length && Date.now() - qStart > STCE_Q_SECONDS * 1000){
+    answers[idx] = { c: -1, to: true };
+    qStart += STCE_Q_SECONDS * 1000; idx++;
+  }
+  if(idx !== Number(a.idx)){ qStart = Date.now(); }
+  const save = async (patch) => { Object.assign(a, patch); state.myAttempts[aid] = a; try{ await updateDoc(ref, patch); }catch(e){ console.error('attempt save failed', e); } };
+  if(idx !== Number(a.idx)) await save({ answers, idx, qStartedAt: qStart });
+
+  const finish = async () => {
+    clearInterval(stceExamTimer);
+    const total = a.questions.length;
+    const score = a.questions.reduce((s, q, i) => s + ((answers[i] && answers[i].c === q.correct) ? 1 : 0), 0);
+    const pct = total ? Math.round(100 * score / total) : 0;
+    const patch = { answers, idx: total, status: 'submitted', score, total, pct, submittedAt: Date.now() };
+    if(part === 'final'){ patch.passed = pct >= STCE_PASS_PCT; if(patch.passed) patch.serial = 'STCE-' + new Date().getFullYear() + '-' + (await sha256Hex(aid + '|' + Date.now())).slice(0, 10).toUpperCase(); }
+    await save(patch);
+    if(part === 'final' && patch.passed){ try{ await stceIssueCertDoc(fdb, t, a, p); }catch(e){ console.warn('certificate record failed', e); } }
+    if(part !== 'final'){
+      const m = p.modules.find(x => x.id === part);
+      if(!state.progress.completed.includes(p.id + ':' + part)) state.progress.completed.push(p.id + ':' + part);
+      state.progress.scores[p.id + ':' + part] = { correct: score, total };
+      await recordProgressShared(p.id + ':' + part, { completed: true, score: { correct: score, total }, programTitle: p.title, moduleTitle: m ? localized(m.title, state.lang) : '' });
+    }
+    stceShowResult(main, p, a, part !== 'final');
+    if(part !== 'final'){ try{ renderSidebarOnly(); }catch(e){} }
+  };
+
+  const show = () => {
+    clearInterval(stceExamTimer);
+    if(idx >= a.questions.length){ finish(); return; }
+    const q = a.questions[idx];
+    main.innerHTML = `<div class="card" style="max-width:720px;margin:0 auto;">
+      <div class="row" style="justify-content:space-between;align-items:center;">
+        <div class="hint">${escapeHtml(a.partTitle)} · ${TT('سؤال', 'Question')} ${idx + 1} ${TT('من', 'of')} ${a.questions.length}</div>
+        <div id="stceQTime" style="font-weight:800;font-size:20px;color:#16213E;">${STCE_Q_SECONDS}</div>
+      </div>
+      <div style="height:8px;background:#e7ecf3;border-radius:6px;overflow:hidden;margin:8px 0 14px;"><div id="stceQBar" style="height:100%;width:100%;background:#e8b94a;transition:width 1s linear;"></div></div>
+      <div style="font-weight:700;font-size:17px;margin-bottom:10px;">${escapeHtml(q.q)}</div>
+      ${q.options.map((op, oi) => `<label class="opt"><input type="radio" name="stceOpt" value="${oi}"> ${escapeHtml(op)}</label>`).join('')}
+      <div class="row" style="margin-top:14px;"><button class="btn btn-primary" id="stceQNext">${idx + 1 < a.questions.length ? TT('التالي ⬅️', 'Next ➡️') : TT('تسليم الاختبار', 'Submit the test')}</button></div>
+      <div class="hint" style="margin-top:8px;">${TT('مفيش رجوع لسؤال عدّى. لو الوقت خلص من غير إجابة، السؤال بيتحسب غلط.', 'No going back. If time runs out without an answer, the question counts as wrong.')}</div>
+    </div>`;
+    const next = async (timedOut) => {
+      clearInterval(stceExamTimer);
+      const ch = main.querySelector('input[name="stceOpt"]:checked');
+      answers[idx] = ch ? { c: parseInt(ch.value, 10), to: false } : { c: -1, to: !!timedOut };
+      idx++; qStart = Date.now();
+      const btn = document.getElementById('stceQNext'); if(btn) btn.disabled = true;
+      await save({ answers, idx, qStartedAt: qStart });
+      show();
+    };
+    document.getElementById('stceQNext').addEventListener('click', () => {
+      if(!main.querySelector('input[name="stceOpt"]:checked') && !confirm(TT('مختارتش إجابة. السؤال هيتحسب غلط. تكمل؟', 'No answer selected. It will count as wrong. Continue?'))) return;
+      next(false);
+    });
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((qStart + STCE_Q_SECONDS * 1000 - Date.now()) / 1000));
+      const el = document.getElementById('stceQTime'), bar = document.getElementById('stceQBar');
+      if(!el){ clearInterval(stceExamTimer); return; }
+      el.textContent = left; if(bar) bar.style.width = (100 * left / STCE_Q_SECONDS) + '%';
+      if(left <= 10) el.style.color = '#b3261e';
+      if(left <= 0) next(true);
+    };
+    tick(); stceExamTimer = setInterval(tick, 1000);
+  };
+  show();
+}
+
+// النتيجة (الوحدة: الدرجة والإجابات الصح. النهائي: الدرجة والنتيجة بس)
+function stceShowResult(main, p, a, withAnswers){
+  if(!a) return;
+  const pct = a.total ? Math.round(100 * a.score / a.total) : 0;
+  const isFinal = a.part === 'final';
+  let html = `<div class="card" style="max-width:760px;margin:0 auto;">
+    <h2 style="margin-top:0;">${escapeHtml(a.partTitle || '')}</h2>
+    <div class="result-banner ${(!isFinal || a.passed) ? 'good' : 'bad'}">${TT('درجتك', 'Your score')}: ${a.score} ${TT('من', 'of')} ${a.total} (${pct}%)${isFinal ? ' — ' + (a.passed ? TT('ناجح ✅ · التقدير: ', 'Passed ✅ · Grade: ') + stceGrade(pct) : TT('للأسف ما نجحتش. كلّم الإدارة.', 'Unfortunately you did not pass. Contact the administration.')) : ''}</div>`;
+  if(withAnswers){
+    a.questions.forEach((q, i) => {
+      const an = (a.answers || [])[i] || { c: -1 };
+      html += `<div class="quiz-q"><div style="font-weight:700;margin-bottom:6px;">${i + 1}. ${escapeHtml(q.q)}</div>
+        ${q.options.map((op, oi) => `<div class="opt ${oi === q.correct ? 'correct' : (oi === an.c ? 'wrong' : '')}">${escapeHtml(op)}</div>`).join('')}
+        ${an.c === -1 ? `<div class="hint" style="color:#b3261e;">⏱️ ${an.to ? TT('انتهى الوقت من غير إجابة', 'Time ran out without an answer') : TT('من غير إجابة', 'No answer')}</div>` : ''}</div>`;
+    });
+  }
+  html += `<div class="row" style="margin-top:14px;gap:8px;">
+    ${isFinal && a.passed ? `<button class="btn btn-primary" id="stceResCert">${i18n('btn_download_cert')}</button>` : ''}
+    <button class="btn btn-ghost" id="stceResBack">${isFinal ? TT('رجوع للبرامج', 'Back to programs') : i18n('btn_back_to_content')}</button></div></div>`;
+  main.innerHTML = html;
+  document.getElementById('stceResBack').addEventListener('click', () => { if(isFinal) state.traineeView = 'programs'; renderAll(); });
+  const c = document.getElementById('stceResCert');
+  if(c) c.addEventListener('click', () => { c.disabled = true; exportCertificatePDF(p, stceCertExtra(state.traineeProfile, a)).finally(() => { c.disabled = false; }); });
+}
+function stceCertExtra(t, a){
+  const pct = a && a.total ? Math.round(100 * a.score / a.total) : 0;
+  const g = (t && a && (t.exams || {})[stceExamKey(a.pid, 'final')]) || {};
+  return { name: t && t.name, certLang: t && t.certLang, serial: a && a.serial, grade: a ? stceGradeAr(pct) : '', pct,
+    from: g.certFrom || 0, to: g.certTo || 0, days: g.certDays || 0, issued: a && a.submittedAt, tid: t && t.id, pid: a && a.pid };
+}
+// التقدير بالعربي دايمًا للشهادة (الملف بيترجمه للإنجليزي)
+function stceGradeAr(pct){ return pct >= 85 ? 'ممتاز' : pct >= 75 ? 'جيد جدًا' : pct >= 65 ? 'جيد' : pct >= STCE_PASS_PCT ? 'مقبول' : ''; }
+function stceVerifyUrl(serial){ return location.origin + location.pathname + '?verify=' + encodeURIComponent(serial); }
+// سجل الشهادة العام (للتحقق بالـ QR): الاسم والبرنامج والتاريخ والتقدير بس
+async function stceIssueCertDoc(db, t, a, p){
+  if(!a || !a.passed || !a.serial) return;
+  const g = (t.exams || {})[stceExamKey(a.pid, 'final')] || {};
+  await setDoc(doc(db, 'certificates', a.serial), { serial: a.serial, tid: t.id, pid: a.pid, orgId: t.orgId || 'stce', name: t.name || '', program: (p && p.title) || a.programTitle || '',
+    pct: a.pct, from: g.certFrom || 0, to: g.certTo || 0, days: g.certDays || 0, issuedAt: a.submittedAt || Date.now() });
+}
+let stceCertLibPromise = null;
+function stceLoadCertLib(){
+  if(window.__stceCert) return Promise.resolve(window.__stceCert);
+  if(!stceCertLibPromise) stceCertLibPromise = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'stce-cert.js?v=1'; sc.onload = () => res(window.__stceCert); sc.onerror = rej; document.head.appendChild(sc); });
+  return stceCertLibPromise;
+}
+function stceFinalAttempt(p){ const t = state.traineeProfile; return t ? (state.myAttempts || {})[stceAttemptId(t.id, p.id, 'final')] : null; }
+function stcePassedFinal(p){ const a = stceFinalAttempt(p); return !!(a && a.status === 'submitted' && a.passed); }
+
+// كارت الاختبار النهائي في شاشة البرامج
+function stceFinalCardHtml(p){
+  const g = stceMyExams()[stceExamKey(p.id, 'final')];
+  const a = stceFinalAttempt(p);
+  if(a && a.status === 'submitted'){
+    return `<div class="hint" style="margin:6px 0;font-weight:700;">📝 ${TT('الاختبار النهائي', 'Final exam')}: ${a.score}/${a.total} (${a.total ? Math.round(100 * a.score / a.total) : 0}%) — ${a.passed ? TT('ناجح ✅', 'Passed ✅') : TT('راسب', 'Not passed')}</div>`;
+  }
+  if(!g) return '';
+  const now = Date.now();
+  const when = `${TT('من', 'From')} ${stceFmtDT(g.opensAt)} ${TT('لحد', 'to')} ${stceFmtDT(g.closesAt)}`;
+  if(a && a.status === 'started') return `<button class="btn btn-primary stce-final-btn" data-pid="${p.id}">📝 ${TT('كمّل الاختبار النهائي', 'Continue the final exam')}</button>`;
+  if(now < g.opensAt) return `<div class="hint" style="margin:6px 0;">📅 ${TT('اختبارك النهائي', 'Your final exam')}: ${when}</div>`;
+  if(now > g.closesAt) return `<div class="hint" style="margin:6px 0;color:#b3261e;">📅 ${TT('موعد الاختبار النهائي خلص. كلّم الإدارة.', 'The final exam window has ended. Contact the administration.')}</div>`;
+  return `<div class="hint" style="margin:6px 0;">📅 ${when}</div><button class="btn btn-primary stce-final-btn" data-pid="${p.id}">📝 ${TT('ابدأ الاختبار النهائي', 'Start the final exam')} (${g.count || ''} ${TT('سؤال', 'questions')})</button>`;
+}
+function stceWireFinalButtons(main){
+  main.querySelectorAll('.stce-final-btn').forEach(b => b.addEventListener('click', () => {
+    const p = findProgram(b.dataset.pid); if(!p) return;
+    const g = stceMyExams()[stceExamKey(p.id, 'final')] || {};
+    if(!stceFinalAttempt(p) && !confirm(TT(`الاختبار النهائي ${g.count || ''} سؤال من كل الوحدات، كل سؤال ليه ${STCE_Q_SECONDS} ثانية، ومن غير رجوع، ومحاولة واحدة بس. النجاح من ${STCE_PASS_PCT}%. تبدأ؟`, `The final exam has ${g.count || ''} questions from all units, ${STCE_Q_SECONDS} seconds each, no going back, one attempt. Pass mark ${STCE_PASS_PCT}%. Start?`))) return;
+    stceRunExam(document.getElementById('main'), p, 'final');
+  }));
+}
+
+/* ---------- الأدمن ---------- */
+// الوحدات اللي المتدرب ذاكرها ومستنية الاختبار
+function stcePendingUnitTests(t){
+  const out = []; const prog = t.progress || {}; const ex = t.exams || {};
+  Object.keys(prog).forEach(key => {
+    const e = prog[key]; if(!e || !e.studied) return;
+    const [pid, mid] = key.split(':'); const p = findProgram(pid); if(!p) return;
+    const mi = p.modules.findIndex(x => x.id === mid); const m = p.modules[mi];
+    if(!m || !(m.quiz || []).length || ex[key]) return;
+    out.push({ tid: t.id, pid, mid, key, name: t.name || '', program: p.title, unit: (mi + 1) + '. ' + localized(m.title, state.lang) });
+  });
+  return out;
+}
+async function stceReleaseUnitTests(items){
+  const byT = {};
+  items.forEach(it => { (byT[it.tid] = byT[it.tid] || {})[it.key] = { at: Date.now() }; });
+  for(const tid of Object.keys(byT)){
+    await setDoc(doc(trainerDb, 'trainees', tid), { exams: byT[tid] }, { merge: true });
+    const t = state.traineeProfiles.find(x => x.id === tid); if(t) t.exams = Object.assign({}, t.exams || {}, byT[tid]);
+  }
+}
+function stceProgramUnitsDone(t, p){
+  const prog = t.progress || {};
+  return p.modules.filter(m => prog[p.id + ':' + m.id] && prog[p.id + ':' + m.id].completed).length;
+}
+function stceWaLink(phone, text){
+  const d = stceDigits(phone); const intl = d.startsWith('0') ? '2' + d : d;
+  return 'https://wa.me/' + intl + '?text=' + encodeURIComponent(text);
+}
+async function stceLoadAttemptsFor(filter){
+  const col = collection(trainerDb, 'examAttempts');
+  const conds = [];
+  if(filter.tid) conds.push(where('tid', '==', filter.tid));
+  if(filter.pid) conds.push(where('pid', '==', filter.pid));
+  if(!state.isSuperAdmin) conds.push(where('orgId', '==', state.myOrgId));
+  const snap = await getDocs(query(col, ...conds));
+  const list = []; snap.forEach(d => list.push(d.data())); return list;
+}
+// نافذة تحديد موعد الاختبار النهائي
+function stceScheduleFinal(t, p){
+  const ex = (t.exams || {})[stceExamKey(p.id, 'final')] || {};
+  const pool = p.modules.reduce((s, m) => s + (m.quiz || []).length, 0);
+  const toLocal = ms => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+  const toDay = ms => toLocal(ms).slice(0, 10);
+  const now = Date.now();
+  const req = (state.requests || []).filter(r => r.traineeId === t.id && r.programId === p.id && r.status === 'approved').sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0))[0];
+  const dFrom = ex.certFrom || (req && (req.firstEnteredAt || req.submittedAt)) || now;
+  const dTo = ex.certTo || ex.closesAt || now;
+  const dayN = (a, b) => Math.max(1, Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 86400000) + 1);
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,36,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML = `<div style="background:#fff;color:#1d2128;border-radius:14px;max-width:460px;width:100%;max-height:88vh;overflow:auto;padding:18px;">
+    <h3 style="margin:0 0 6px;">📅 ${TT('الاختبار النهائي', 'Final exam')}: ${escapeHtml(t.name || '')}</h3>
+    <div class="hint">${escapeHtml(p.title)} · ${TT('الأسئلة المتاحة في البرنامج', 'Questions available')}: ${pool}</div>
+    <label class="small">${TT('متاح من', 'Opens at')}</label><input type="datetime-local" id="stceFOpen" value="${toLocal(ex.opensAt || now)}">
+    <label class="small">${TT('لحد', 'Closes at')}</label><input type="datetime-local" id="stceFClose" value="${toLocal(ex.closesAt || (now + 24 * 3600 * 1000))}">
+    <label class="small">${TT('عدد الأسئلة', 'Number of questions')}</label><input type="number" id="stceFCount" min="1" max="${pool}" value="${Math.min(ex.count || stceFinalDefaultCount(p), pool)}">
+    <div class="hint">${TT(`كل سؤال ليه ${STCE_Q_SECONDS} ثانية، والنجاح من ${STCE_PASS_PCT}%.`, `${STCE_Q_SECONDS} seconds per question; pass mark ${STCE_PASS_PCT}%.`)}</div>
+    <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cfd6e2;font-weight:700;">🎓 ${TT('بيانات الشهادة', 'Certificate details')}</div>
+    <label class="small">${TT('الفترة من', 'Period from')}</label><input type="date" id="stceCFrom" value="${toDay(dFrom)}">
+    <label class="small">${TT('إلى', 'To')}</label><input type="date" id="stceCTo" value="${toDay(dTo)}">
+    <label class="small">${TT('مدة البرنامج (بالأيام)', 'Duration (days)')}</label><input type="number" id="stceCDays" min="1" value="${ex.certDays || dayN(toDay(dFrom), toDay(dTo))}">
+    <div class="hint">${TT('ده اللي هيتكتب في الشهادة: «الذي تم عقده لمدة (…) يوم خلال الفترة من … إلى …». عدد الأيام بيتحسب لوحده من التاريخين، وتقدري تغيّريه.', 'This is printed on the certificate. Days are computed from the dates; you can change them.')}</div>
+    <div id="stceFMsg" style="color:#b3261e;min-height:1.2em;"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:8px;">
+      <button type="button" class="btn btn-ghost" id="stceFCancel">${TT('إلغاء', 'Cancel')}</button>
+      <button type="button" class="btn btn-primary" id="stceFSave">${TT('حفظ الموعد', 'Save')}</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector('#stceFCancel').addEventListener('click', close);
+  let daysTouched = !!ex.certDays;
+  ov.querySelector('#stceCDays').addEventListener('input', () => { daysTouched = true; });
+  ['#stceCFrom', '#stceCTo'].forEach(id => ov.querySelector(id).addEventListener('change', () => { if(daysTouched) return; const a = ov.querySelector('#stceCFrom').value, b = ov.querySelector('#stceCTo').value; if(a && b) ov.querySelector('#stceCDays').value = dayN(a, b); }));
+  ov.querySelector('#stceFSave').addEventListener('click', async () => {
+    const o = new Date(ov.querySelector('#stceFOpen').value).getTime(), c = new Date(ov.querySelector('#stceFClose').value).getTime();
+    const n = parseInt(ov.querySelector('#stceFCount').value, 10);
+    const msg = ov.querySelector('#stceFMsg');
+    if(!o || !c || c <= o){ msg.textContent = TT('«لحد» لازم يكون بعد «من».', '“Closes at” must be after “Opens at”.'); return; }
+    if(!pool){ msg.textContent = TT('البرنامج مفيهوش أسئلة. ولّد بنك الأسئلة الأول.', 'The program has no questions yet. Generate the question bank first.'); return; }
+    if(!n || n < 1){ msg.textContent = TT('اكتب عدد الأسئلة.', 'Enter the number of questions.'); return; }
+    const cf = ov.querySelector('#stceCFrom').value, ct = ov.querySelector('#stceCTo').value, cd = parseInt(ov.querySelector('#stceCDays').value, 10);
+    if(!cf || !ct || new Date(ct) < new Date(cf)){ msg.textContent = TT('اكتب فترة الشهادة صح («إلى» بعد «من»).', 'Enter a valid certificate period.'); return; }
+    const val = { opensAt: o, closesAt: c, count: Math.min(n, pool), at: Date.now(), certFrom: new Date(cf + 'T00:00').getTime(), certTo: new Date(ct + 'T00:00').getTime(), certDays: cd > 0 ? cd : dayN(cf, ct) };
+    try{
+      await setDoc(doc(trainerDb, 'trainees', t.id), { exams: { [stceExamKey(p.id, 'final')]: val } }, { merge: true });
+      t.exams = Object.assign({}, t.exams || {}, { [stceExamKey(p.id, 'final')]: val });
+      close();
+      const text = TT(`أهلًا ${t.name || ''}، موعد الاختبار النهائي لبرنامج «${p.title}» من ${stceFmtDT(o)} لحد ${stceFmtDT(c)}. الاختبار ${val.count} سؤال، كل سؤال ليه ${STCE_Q_SECONDS} ثانية، ومحاولة واحدة بس. افتح المنصة من نفس الجهاز في الموعد.`, `Hello ${t.name || ''}, your final exam for “${p.title}” is open from ${stceFmtDT(o)} to ${stceFmtDT(c)}: ${val.count} questions, ${STCE_Q_SECONDS} seconds each, one attempt. Open the platform from the same device during this time.`);
+      if(t.phone && confirm(TT('اتحفظ الموعد. تبعتله رسالة واتساب بالموعد؟', 'Saved. Send the trainee a WhatsApp message with the date?'))) window.open(stceWaLink(t.phone, text), '_blank');
+      renderAll();
+    }catch(e){ console.error(e); msg.textContent = TT('ماقدرناش نحفظ. جرّب تاني.', 'Could not save. Try again.'); }
+  });
+}
+// إعادة فتح محاولة (الأدمن)
+async function stceReopenAttempt(t, pid, part){
+  await deleteDoc(doc(trainerDb, 'examAttempts', stceAttemptId(t.id, pid, part)));
+}
+
+// تقرير المتدرب: ورقة امتحان مصححة + جدول درجات الوحدات
+async function stceOpenReport(t, p){
+  const w = window.open('', '_blank');
+  if(!w){ alert(TT('المتصفح منع فتح صفحة جديدة. اسمح بالنوافذ المنبثقة للمنصة.', 'The browser blocked the new page. Allow pop-ups for the platform.')); return; }
+  w.document.write('<p style="font-family:sans-serif">⏳ …</p>');
+  let atts = [];
+  try{ atts = await stceLoadAttemptsFor({ tid: t.id, pid: p.id }); }catch(e){ console.error(e); }
+  const fin = atts.find(a => a.part === 'final');
+  const unitRows = p.modules.map((m, mi) => {
+    const a = atts.find(x => x.part === m.id && x.status === 'submitted');
+    return { title: (mi + 1) + '. ' + localized(m.title, state.lang), has: (m.quiz || []).length > 0, a };
+  });
+  const uTot = unitRows.reduce((s, r) => s + (r.a ? r.a.total : 0), 0), uSc = unitRows.reduce((s, r) => s + (r.a ? r.a.score : 0), 0);
+  const e = s => escapeHtml(s == null ? '' : String(s));
+  const pct = fin && fin.total ? Math.round(100 * fin.score / fin.total) : 0;
+  const dir = state.lang === 'en' ? 'ltr' : 'rtl';
+  const qRows = fin && fin.status === 'submitted' ? fin.questions.map((q, i) => {
+    const an = (fin.answers || [])[i] || { c: -1 };
+    const ok = an.c === q.correct;
+    return `<tr><td>${i + 1}</td><td>${e(q.q)}<div class="u">${e(q.unit)}</div></td><td>${an.c === -1 ? (an.to ? '⏱️ ' + TT('انتهى الوقت من غير إجابة', 'Time ran out') : TT('من غير إجابة', 'No answer')) : e(q.options[an.c])}</td><td>${e(q.options[q.correct])}</td><td class="${ok ? 'ok' : 'no'}">${ok ? 1 : 0} ${TT('من', '/')} 1 ${ok ? '✅' : '❌'}</td></tr>`;
+  }).join('') : '';
+  w.document.open();
+  w.document.write(`<!doctype html><html lang="${state.lang}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${TT('تقرير', 'Report')} - ${e(t.name)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+  <style>body{font-family:'Cairo',sans-serif;color:#16213E;margin:0;padding:16px;background:#fff}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:18px 0 6px;border-bottom:2px solid #E8B94A;padding-bottom:4px}
+  table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #cfd6e2;padding:6px;vertical-align:top;text-align:start}th{background:#f0f3f8}
+  .info td{border:none;padding:2px 6px}.u{color:#6b7a90;font-size:11px}.ok{color:#1d5b26;font-weight:700}.no{color:#b3261e;font-weight:700}
+  .tot{font-weight:700;background:#fff7e0}.bar{display:flex;gap:8px;margin:0 0 12px}.bar button{font-family:inherit;padding:8px 14px;border-radius:8px;border:1px solid #16213E;background:#16213E;color:#fff;cursor:pointer}
+  @media print{.bar{display:none}body{padding:0}}</style></head><body>
+  <div class="bar"><button onclick="window.print()">🖨️ ${TT('طباعة / حفظ PDF', 'Print / Save as PDF')}</button></div>
+  <h1>${TT('تقرير المتدرب', 'Trainee report')}</h1>
+  <table class="info"><tr><td><b>${TT('المتدرب', 'Trainee')}:</b> ${e(t.name)}</td><td><b>${TT('الجهة', 'Organization')}:</b> ${e(t.org)}</td></tr>
+  <tr><td><b>${TT('الرقم القومي', 'National ID')}:</b> ${e(t.nationalId)}</td><td><b>${TT('التليفون', 'Phone')}:</b> ${e(t.phone)}</td></tr>
+  <tr><td><b>${TT('البرنامج', 'Program')}:</b> ${e(p.title)}</td><td><b>${TT('تاريخ الاختبار النهائي', 'Final exam date')}:</b> ${fin ? stceFmtDT(fin.startedAt) + ' → ' + stceFmtDT(fin.submittedAt) : '—'}</td></tr></table>
+  <h2>${TT('أسئلة الاختبار النهائي', 'Final exam questions')}</h2>
+  ${fin && fin.status === 'submitted' ? `<table><tr><th>#</th><th>${TT('السؤال', 'Question')}</th><th>${TT('إجابة المتدرب', 'Trainee answer')}</th><th>${TT('الإجابة الصح', 'Correct answer')}</th><th>${TT('الدرجة', 'Score')}</th></tr>${qRows}
+  <tr class="tot"><td colspan="4">${TT('مجموع الاختبار النهائي', 'Final exam total')}</td><td>${fin.score} ${TT('من', 'of')} ${fin.total} (${pct}%)</td></tr></table>
+  <p><b>${TT('النتيجة', 'Result')}:</b> ${fin.passed ? TT('ناجح', 'Passed') + ' — ' + TT('التقدير', 'Grade') + ': ' + stceGrade(pct) + (fin.serial ? ' — ' + TT('رقم الشهادة', 'Certificate no.') + ': ' + e(fin.serial) : '') : TT('راسب', 'Not passed')}</p>`
+  : `<p>${fin ? TT('الاختبار لسه ما اتسلّمش.', 'The exam has not been submitted yet.') : TT('المتدرب لسه ما دخلش الاختبار النهائي.', 'The trainee has not taken the final exam yet.')}</p>`}
+  <h2>${TT('درجات اختبارات الوحدات', 'Unit test scores')}</h2>
+  <table><tr><th>${TT('الوحدة', 'Unit')}</th><th>${TT('الدرجة', 'Score')}</th></tr>
+  ${unitRows.map(r => `<tr><td>${e(r.title)}</td><td>${r.a ? r.a.score + ' ' + TT('من', 'of') + ' ' + r.a.total : (r.has ? TT('ما اختبرش', 'Not taken') : TT('مفيش اختبار', 'No test'))}</td></tr>`).join('')}
+  <tr class="tot"><td>${TT('المجموع', 'Total')}</td><td>${uSc} ${TT('من', 'of')} ${uTot}</td></tr></table>
+  <p class="u" style="margin-top:14px;">${TT('اتطلع التقرير', 'Generated')}: ${stceFmtDT(Date.now())}</p></body></html>`);
+  w.document.close();
+}
+// ملف Excel بنتايج الاختبار النهائي لبرنامج
+async function stceExportFinalResults(p){
+  const atts = (await stceLoadAttemptsFor({ pid: p.id })).filter(a => a.part === 'final' && a.status === 'submitted');
+  const rows = [[TT('الاسم', 'Name'), TT('الجهة', 'Organization'), TT('الرقم القومي', 'National ID'), TT('التليفون', 'Phone'), TT('الدرجة', 'Score'), TT('من', 'Out of'), '%', TT('النتيجة', 'Result'), TT('التقدير', 'Grade'), TT('رقم الشهادة', 'Certificate no.'), TT('التاريخ', 'Date')]];
+  atts.forEach(a => {
+    const t = (state.traineeProfiles || []).find(x => x.id === a.tid) || {};
+    const pct = a.total ? Math.round(100 * a.score / a.total) : 0;
+    rows.push([t.name || a.name || '', t.org || '', t.nationalId || '', t.phone || '', a.score, a.total, pct, a.passed ? TT('ناجح', 'Passed') : TT('راسب', 'Not passed'), stceGrade(pct), a.serial || '', stceFmtDT(a.submittedAt)]);
+  });
+  const csv = '﻿' + rows.map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob); aEl.download = `${TT('نتائج الاختبار النهائي', 'Final exam results')} - ${p.title}.csv`;
+  document.body.appendChild(aEl); aEl.click(); setTimeout(() => { URL.revokeObjectURL(aEl.href); aEl.remove(); }, 1000);
+  return atts.length;
+}
+
+// بنك الأسئلة: توليد أسئلة للوحدات اللي ناقصها
+async function stceGenerateBank(p, perUnit, onStatus){
+  let made = 0, failed = 0;
+  for(let i = 0; i < p.modules.length; i++){
+    const m = p.modules[i];
+    const have = (m.quiz || []).length;
+    if(have >= perUnit) continue;
+    const content = localized(m.content, state.lang);
+    if(!content || !content.trim()){ onStatus(`(${i + 1}/${p.modules.length}) ${TT('مفيش محتوى، اتخطّت', 'no content, skipped')}`); continue; }
+    onStatus(`(${i + 1}/${p.modules.length}) ${localized(m.title, state.lang)}…`);
+    const need = perUnit - have;
+    const system = `أنت خبير في تصميم اختبارات تدريبية مهنية. هتاخد محتوى وحدة تدريبية وترجّع فقط JSON array (من غير أي كلام قبل أو بعد)، كل عنصر:
+{"question": "نص السؤال", "options": ["اختيار1","اختيار2","اختيار3","اختيار4"], "correct": index_of_correct_answer_starting_from_0}
+الأسئلة لازم تقيس فهم أهم نقاط المحتوى، واضحة ومباشرة، ومختلفة عن بعض، والإجابة الصح مش دايمًا في نفس المكان.`;
+    const existing = (m.quiz || []).map(q => localized(q.question, state.lang)).filter(Boolean);
+    const userText = `عنوان الوحدة: ${localized(m.title, state.lang)}\nمحتوى الوحدة:\n---\n${content.slice(0, 12000)}\n---\n${existing.length ? 'الأسئلة الموجودة (ما تكررهاش):\n' + existing.join('\n') + '\n' : ''}اكتب ${need} أسئلة اختيار من متعدد (4 اختيارات لكل سؤال)${state.lang === 'en' ? ' in English' : ' بالعربي'}.`;
+    let ok = false;
+    for(let attempt = 0; attempt < 4 && !ok; attempt++){
+      try{
+        const raw = await callClaude(system, userText, 4000);
+        const arr = extractJson(raw);
+        const qs = (Array.isArray(arr) ? arr : []).filter(q => q && q.question && Array.isArray(q.options) && q.options.length >= 2)
+          .slice(0, need).map(q => ({ id: uid(), question: String(q.question), options: q.options.map(String), correct: Number.isInteger(q.correct) && q.correct >= 0 && q.correct < q.options.length ? q.correct : 0, aiDraft: true }));
+        if(qs.length){ m.quiz = (m.quiz || []).concat(qs); made += qs.length; ok = true; await savePrograms(); }
+        else throw new Error('empty');
+      }catch(e){
+        console.warn('bank gen failed', e);
+        const waitS = 30 * (attempt + 1);
+        for(let s = waitS; s > 0 && attempt < 3; s--){ onStatus(`(${i + 1}/${p.modules.length}) ${TT('الذكاء الاصطناعي مشغول، هنجرب تاني بعد', 'AI busy, retrying in')} ${s}…`); await new Promise(r => setTimeout(r, 1000)); }
+      }
+    }
+    if(!ok) failed++;
+    await new Promise(r => setTimeout(r, 6000));
+  }
+  return { made, failed };
+}
+function stceBankCardHtml(p){
+  const total = p.modules.length;
+  const withQ = p.modules.filter(m => (m.quiz || []).length).length;
+  const qs = p.modules.reduce((s, m) => s + (m.quiz || []).length, 0);
+  const drafts = p.modules.reduce((s, m) => s + (m.quiz || []).filter(q => q.aiDraft).length, 0);
+  return `<div class="step-divider" style="margin-top:22px;"><h3 style="margin:0;">📝 ${TT('بنك الأسئلة والاختبارات', 'Question bank & exams')}</h3>
+    <div class="hint" style="margin-top:2px;">${TT(`فيه أسئلة في ${withQ} وحدة من ${total}، والمجموع ${qs} سؤال.`, `${withQ} of ${total} units have questions; ${qs} questions in total.`)}${drafts ? ' ' + TT(`منهم ${drafts} سؤال متولّد بالذكاء الاصطناعي، راجعهم من محرر كل وحدة.`, `${drafts} were AI-generated; review them in each unit's editor.`) : ''}</div></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:8px;">
+      <label class="small" style="margin:0;">${TT('أسئلة اختبار الوحدة', 'Questions per unit test')} <input type="number" id="stceUnitQSize" min="1" max="20" value="${stceUnitQuizSize(p)}" style="width:80px;"></label>
+      <label class="small" style="margin:0;">${TT('أسئلة الاختبار النهائي (الافتراضي)', 'Final exam questions (default)')} <input type="number" id="stceFinalQSize" min="1" max="200" value="${stceFinalDefaultCount(p)}" style="width:80px;"></label>
+      <button class="btn btn-ghost" id="stceSaveExamCfg" type="button">${TT('حفظ', 'Save')}</button>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <button class="btn btn-ghost" id="stceGenBank" type="button">✨ ${TT('توليد أسئلة للوحدات (10 لكل وحدة)', 'Generate questions (10 per unit)')}</button>
+      <button class="btn btn-ghost" id="stceFinalCsv" type="button">📊 ${TT('نتائج الاختبار النهائي (Excel)', 'Final exam results (Excel)')}</button>
+    </div>
+    <div class="hint" id="stceBankStatus" style="margin-top:6px;"></div>
+    <div class="hint">${TT('كل وحدة بيتعرض منها في اختبارها عدد الأسئلة اللي فوق بشكل عشوائي، والباقي بيروح للاختبار النهائي.', 'Each unit test draws the number above at random; the rest feed the final exam.')}</div>`;
+}
+function stceWireBankCard(p){
+  const sv = document.getElementById('stceSaveExamCfg');
+  if(!sv) return;
+  sv.addEventListener('click', async () => {
+    p.unitQuizSize = Math.max(1, parseInt(document.getElementById('stceUnitQSize').value, 10) || 5);
+    p.finalCount = Math.max(1, parseInt(document.getElementById('stceFinalQSize').value, 10) || 40);
+    sv.disabled = true; await savePrograms(); sv.disabled = false;
+    document.getElementById('stceBankStatus').textContent = TT('✓ اتحفظ.', '✓ Saved.');
+  });
+  document.getElementById('stceGenBank').addEventListener('click', async (ev) => {
+    if(!confirm(TT('هيتولّد أسئلة بالذكاء الاصطناعي لكل وحدة ناقصها لحد 10 أسئلة، من محتوى الوحدة. ده ممكن ياخد وقت، وخلي الصفحة مفتوحة. وبعدها راجع الأسئلة من محرر كل وحدة. تبدأ؟', 'Generate AI questions for every unit with fewer than 10, from the unit content. This can take a while; keep the page open, then review the questions in each unit editor. Start?'))) return;
+    ev.target.disabled = true;
+    const st = document.getElementById('stceBankStatus');
+    try{
+      const r = await stceGenerateBank(p, 10, s => { if(st) st.textContent = s; });
+      if(st) st.textContent = TT(`✓ خلص: اتضاف ${r.made} سؤال${r.failed ? `، و${r.failed} وحدة ما اتولّدلهاش (جرّب تاني بعدين)` : ''}.`, `✓ Done: ${r.made} questions added${r.failed ? `; ${r.failed} units failed (try again later)` : ''}.`);
+    }catch(e){ console.error(e); if(st) st.textContent = TT('حصلت مشكلة. جرّب تاني.', 'Something went wrong. Try again.'); }
+    ev.target.disabled = false;
+  });
+  document.getElementById('stceFinalCsv').addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    try{ const n = await stceExportFinalResults(p); if(!n) alert(TT('مفيش حد خلّص الاختبار النهائي للبرنامج ده لسه.', 'Nobody has finished the final exam for this program yet.')); }
+    catch(e){ console.error(e); alert(i18n('err_generic_retry')); }
+    ev.target.disabled = false;
+  });
+}
+
+// لوحة «اختبارات وحدات مستنية الإرسال» + أزرار المتدرب في شاشة المتدربين
+function stceTestsPanelHtml(){
+  const pend = []; (state.traineeProfiles || []).forEach(t => stcePendingUnitTests(t).forEach(x => pend.push(x)));
+  if(!pend.length) return '';
+  return `<div class="card" id="stceTestsPanel" style="margin-bottom:12px;border:2px solid #2e8b57;">
+    <h3 style="margin:0 0 6px;">📝 ${TT('اختبارات وحدات مستنية الإرسال', 'Unit tests waiting to be sent')} (${pend.length})</h3>
+    <div class="hint" style="margin-bottom:6px;">${TT('المتدربين دول خلّصوا مذاكرة الوحدات دي. ابعت الاختبار لكل واحد أو للكل مرة واحدة.', 'These trainees finished studying these units. Send each test or all at once.')}</div>
+    ${pend.map((x, i) => `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid #e3e8ef;border-radius:10px;padding:6px 8px;margin:4px 0;flex-wrap:wrap;">
+      <div><b>${escapeHtml(x.name)}</b><div class="hint">${escapeHtml(x.program)} · ${escapeHtml(x.unit)}</div></div>
+      <button type="button" class="btn btn-primary stce-rel-one" data-i="${i}">📤 ${TT('ابعت الاختبار', 'Send test')}</button></div>`).join('')}
+    <div class="row" style="margin-top:6px;"><button type="button" class="btn btn-ghost" id="stceRelAll">📤 ${TT('ابعت كل المنتظر', 'Send all')} (${pend.length})</button></div></div>`;
+}
+function stceWireTestsPanel(main){
+  const pend = []; (state.traineeProfiles || []).forEach(t => stcePendingUnitTests(t).forEach(x => pend.push(x)));
+  main.querySelectorAll('.stce-rel-one').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true; try{ await stceReleaseUnitTests([pend[+b.dataset.i]]); renderAll(); }catch(e){ console.error(e); alert(i18n('err_generic_retry')); b.disabled = false; }
+  }));
+  const all = document.getElementById('stceRelAll');
+  if(all) all.addEventListener('click', async () => {
+    if(!confirm(TT(`هيتبعت ${pend.length} اختبار. تكمل؟`, `Send ${pend.length} tests?`))) return;
+    all.disabled = true; try{ await stceReleaseUnitTests(pend); renderAll(); }catch(e){ console.error(e); alert(i18n('err_generic_retry')); all.disabled = false; }
+  });
+}
+function stceTraineeExamButtons(t){
+  // برامج المتدرب: اللي ليه فيها اشتراك مقبول أو نشاط
+  const pids = new Set();
+  (state.requests || []).filter(r => r.traineeId === t.id && r.status === 'approved').forEach(r => pids.add(r.programId));
+  Object.keys(t.progress || {}).forEach(k => pids.add(k.split(':')[0]));
+  let html = '';
+  pids.forEach(pid => {
+    const p = findProgram(pid); if(!p || !p.modules.length) return;
+    const done = stceProgramUnitsDone(t, p);
+    const all = done >= p.modules.length;
+    const ex = (t.exams || {})[stceExamKey(pid, 'final')];
+    html += `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;border-top:1px dashed #e3e8ef;padding-top:6px;">
+      <span class="hint" style="flex:1;min-width:160px;"><b>${escapeHtml(p.title)}</b>: ${TT('خلّص', 'completed')} ${done}/${p.modules.length}${ex ? ' · 📅 ' + stceFmtDT(ex.opensAt) : ''}</span>
+      <button type="button" class="btn btn-ghost stce-final-sched" data-tid="${t.id}" data-pid="${pid}" ${all || ex ? '' : 'disabled title="' + escapeAttr(TT('لسه ما خلّصش كل الوحدات', 'Not all units completed yet')) + '"'}>📅 ${ex ? TT('تعديل موعد النهائي', 'Edit final date') : TT('موعد الاختبار النهائي', 'Schedule final')}</button>
+      <button type="button" class="btn btn-ghost stce-report" data-tid="${t.id}" data-pid="${pid}">📄 ${TT('تقرير المتدرب', 'Trainee report')}</button>
+      <button type="button" class="btn btn-ghost stce-reopen" data-tid="${t.id}" data-pid="${pid}">🔄 ${TT('إعادة فتح اختبار', 'Reopen a test')}</button>
+      <button type="button" class="btn btn-ghost stce-admin-cert" data-tid="${t.id}" data-pid="${pid}">🎓 ${TT('الشهادة', 'Certificate')}</button>
+    </div>`;
+  });
+  return html;
+}
+function stceWireTraineeExamButtons(main){
+  const tp = id => state.traineeProfiles.find(x => x.id === id);
+  main.querySelectorAll('.stce-final-sched').forEach(b => b.addEventListener('click', () => { const t = tp(b.dataset.tid), p = findProgram(b.dataset.pid); if(t && p) stceScheduleFinal(t, p); }));
+  main.querySelectorAll('.stce-report').forEach(b => b.addEventListener('click', () => { const t = tp(b.dataset.tid), p = findProgram(b.dataset.pid); if(t && p) stceOpenReport(t, p); }));
+  main.querySelectorAll('.stce-admin-cert').forEach(b => b.addEventListener('click', async () => {
+    const t = tp(b.dataset.tid), p = findProgram(b.dataset.pid); if(!t || !p) return;
+    b.disabled = true;
+    try{
+      const atts = await stceLoadAttemptsFor({ tid: t.id, pid: p.id });
+      const f = atts.find(a => a.part === 'final' && a.status === 'submitted');
+      if(!f || !f.passed){ alert(TT('المتدرب ده لسه ما نجحش في الاختبار النهائي، فمفيش شهادة.', 'This trainee has not passed the final exam yet, so there is no certificate.')); return; }
+      try{ await stceIssueCertDoc(trainerDb, t, f, p); }catch(e){ console.warn(e); }
+      await exportCertificatePDF(p, stceCertExtra(t, f));
+    }catch(e){ console.error(e); alert(i18n('err_generic_retry')); }
+    finally{ b.disabled = false; }
+  }));
+  main.querySelectorAll('.stce-reopen').forEach(b => b.addEventListener('click', async () => {
+    const t = tp(b.dataset.tid), p = findProgram(b.dataset.pid); if(!t || !p) return;
+    b.disabled = true;
+    let atts = [];
+    try{ atts = await stceLoadAttemptsFor({ tid: t.id, pid: p.id }); }catch(e){ console.error(e); }
+    b.disabled = false;
+    if(!atts.length){ alert(TT('المتدرب ده مالوش محاولات في البرنامج ده.', 'No attempts for this trainee in this program.')); return; }
+    const list = atts.map((a, i) => `${i + 1}) ${a.partTitle || a.part} — ${a.status === 'submitted' ? a.score + '/' + a.total : TT('مفتوح', 'in progress')}`).join('\n');
+    const pick = prompt(TT('اكتب رقم الاختبار اللي عايز تفتحه تاني (المحاولة القديمة هتتمسح والمتدرب يقدر يحله من جديد):\n', 'Type the number of the test to reopen (the old attempt will be deleted and the trainee can take it again):\n') + list);
+    const a = atts[(parseInt(pick, 10) || 0) - 1]; if(!a) return;
+    if(!confirm(TT(`هتتمسح محاولة «${a.partTitle || a.part}» للمتدرب ${t.name}. تكمل؟`, `Delete ${t.name}'s attempt for “${a.partTitle || a.part}”?`))) return;
+    try{
+      await stceReopenAttempt(t, p.id, a.part);
+      if(a.part === 'final'){ alert(TT('اتفتح. حدّد موعد جديد للاختبار النهائي لو الموعد القديم خلص.', 'Reopened. Set a new final exam date if the old one has passed.')); }
+      else alert(TT('اتفتح. المتدرب هيلاقي «ابدأ اختبار الوحدة» تاني.', 'Reopened. The trainee will see “Start the unit test” again.'));
+    }catch(e){ console.error(e); alert(i18n('err_generic_retry')); }
+  }));
+}
+
 
 function renderSidebarOnly(){ renderTraineeProgramSidebar(document.getElementById('sidebar')); }
 
@@ -4262,6 +4860,7 @@ function renderTraineesAdmin(main){
   const sorted = [...state.traineeProfiles].sort((a,b) => b.registeredAt - a.registeredAt);
   main.innerHTML = `
     <h2 style="margin-top:0;">${i18n('nav_trainees_title')}</h2>
+    ${stceTestsPanelHtml()}
     <div class="row" style="margin-bottom:16px;gap:10px;">
       <input type="text" id="traineeSearchInput" placeholder="${i18n('trainee_search_ph')}" style="flex:1;min-width:220px;">
       <button class="btn btn-ghost" id="exportTraineesCsvBtn">${i18n('btn_export_csv')}</button>
@@ -4300,6 +4899,7 @@ function renderTraineesAdmin(main){
           </div>
         </div>
         <div style="margin-top:14px;">${programRows}</div>
+        ${stceTraineeExamButtons(t)}
       </div>`;
     }).join('') : `<div class="card"><div class="empty">${i18n('dashboard_no_trainees_yet')}</div></div>`}
     </div>
@@ -4319,6 +4919,7 @@ function renderTraineesAdmin(main){
     document.getElementById('traineeNoMatch').style.display = (cards.length && !anyVisible) ? '' : 'none';
   });
   document.getElementById('exportTraineesCsvBtn').addEventListener('click', () => exportTraineesCsv(sorted));
+  stceWireTestsPanel(main); stceWireTraineeExamButtons(main);
   main.querySelectorAll('.skip-lock-btn').forEach(b => b.addEventListener('click', async () => {
     const t = state.traineeProfiles.find(x => x.id === b.dataset.tid); if(!t) return;
     const on = !b.dataset.on;
@@ -5282,6 +5883,7 @@ function renderContentTab(el, p){
     <div class="row" style="margin-top:14px;">
       <button class="btn btn-primary" id="saveProgBtn">${i18n('btn_save_program')}</button>
     </div>
+    ${stceBankCardHtml(p)}
 
     <div class="step-divider">
       <h3 style="margin:0;">${i18n('step1_syllabus_title')}</h3>
@@ -5372,6 +5974,7 @@ function renderContentTab(el, p){
     });
   });
 
+  stceWireBankCard(p);
   document.getElementById('saveProgBtn').addEventListener('click', async () => {
     p.title = document.getElementById('progTitle').value.trim() || p.title;
     p.cost = parseFloat(document.getElementById('progCost').value) || 0;
@@ -8305,9 +8908,31 @@ function isProgramComplete(p){
   return p.modules.every(m => state.progress.completed.includes(p.id + ':' + m.id));
 }
 
-async function exportCertificatePDF(p){
+async function exportCertificatePDF(p, extra){
+  extra = extra || {};
+  // إضافة 28 نوفمبر: الشهادة بالشكل الرسمي (طولي) لو المتدرب ناجح في الاختبار النهائي وليها رقم.
+  if(extra.serial){
+    try{
+      const lib = await stceLoadCertLib();
+      const isEnC = (extra.certLang || (state.traineeProfile && state.traineeProfile.certLang)) === 'en';
+      try{ await Promise.all(["700 34px Amiri", "700 66px 'Reem Kufi'", "900 22px Cairo", "60px Anton", "42px 'Great Vibes'", "700 30px Tinos"].map(f => document.fonts.load(f))); }catch(e){}
+      const el = lib.build({ lang: isEnC ? 'en' : 'ar', name: extra.name || '', program: p.title, days: extra.days, from: extra.from, to: extra.to, grade: extra.grade, serial: extra.serial, issued: extra.issued, verifyUrl: stceVerifyUrl(extra.serial) });
+      el.style.position = 'fixed'; el.style.left = '-9999px'; el.style.top = '0';
+      document.body.appendChild(el);
+      try{
+        await Promise.all([...el.querySelectorAll('img')].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+        const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF('p', 'pt', 'a4');
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight());
+        pdf.save(`${isEnC ? 'Certificate' : 'شهادة'} - ${extra.name || ''} - ${p.title}.pdf`);
+      } finally { el.remove(); }
+      return;
+    }catch(e){ console.error('new certificate failed, using the old one', e); }
+  }
+  const certName = extra.name || (state.traineeProfile && state.traineeProfile.name) || '';
   const logoSrc = document.querySelector('.brand .mark img').src;
-  const isEn = state.traineeProfile.certLang === 'en';
+  const isEn = (extra.certLang || (state.traineeProfile && state.traineeProfile.certLang)) === 'en';
   const wrap = document.createElement('div');
   wrap.style.position = 'fixed';
   wrap.style.left = '-9999px';
@@ -8337,10 +8962,11 @@ async function exportCertificatePDF(p){
         <div style="font-family:'Cairo',sans-serif;font-weight:700;font-size:20px;color:#9fb0c9;letter-spacing:2px;">${labels.org}</div>
         <div style="font-family:'Cairo',sans-serif;font-weight:800;font-size:44px;color:#16213E;margin:18px 0;">${labels.title}</div>
         <div style="font-size:16px;color:#6b7a74;">${labels.certify}</div>
-        <div style="font-family:'Cairo',sans-serif;font-weight:700;font-size:34px;color:#E8B94A;margin:10px 0;">${escapeHtml(state.traineeProfile.name)}</div>
+        <div style="font-family:'Cairo',sans-serif;font-weight:700;font-size:34px;color:#E8B94A;margin:10px 0;">${escapeHtml(certName)}</div>
         <div style="font-size:16px;color:#6b7a74;">${labels.completed}</div>
         <div style="font-size:26px;color:#16213E;font-weight:700;margin:10px 0;">${escapeHtml(p.title)}</div>
-        <div style="font-size:13px;color:#9fb0c9;margin-top:20px;">${labels.date}</div>
+        ${extra.grade ? `<div style="font-family:'Cairo',sans-serif;font-size:18px;color:#16213E;margin-top:6px;">${isEn ? 'Grade' : 'بتقدير'}: <b>${escapeHtml(isEn ? ({'ممتاز':'Excellent','جيد جدًا':'Very good','جيد':'Good','مقبول':'Pass'}[extra.grade] || extra.grade) : extra.grade)}</b></div>` : ''}
+        <div style="font-size:13px;color:#9fb0c9;margin-top:20px;">${labels.date}${extra.serial ? ` &nbsp;·&nbsp; ${isEn ? 'Certificate No.' : 'رقم الشهادة'}: <span style="font-family:monospace;color:#16213E;">${escapeHtml(extra.serial)}</span>` : ''}</div>
       </div>
     </div>`;
   document.body.appendChild(wrap);
@@ -9220,7 +9846,38 @@ function showLangWelcomeOverlay(){
   });
 }
 
+// إضافة 28 نوفمبر: صفحة التحقق من الشهادة (?verify=رقم الشهادة) من الـ QR اللي عليها
+async function stceVerifyScreen(serial){
+  const isAr = !/^en/i.test(navigator.language || '') || true;
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#16213E;overflow:auto;padding:24px 16px;font-family:Cairo,sans-serif;';
+  ov.innerHTML = `<div dir="rtl" style="background:#fff;color:#16213E;border-radius:16px;max-width:440px;margin:0 auto;padding:22px;text-align:center;"><div style="font-size:15px;color:#6b7a90;">⏳ جاري التحقق من الشهادة…</div></div>`;
+  document.body.appendChild(ov);
+  const box = ov.firstElementChild;
+  let c = null;
+  try{ await authReady; }catch(e){}
+  try{ const snap = await getDoc(doc(fdb, 'certificates', serial)); if(snap.exists()) c = snap.data(); }catch(e){ console.warn('verify read failed', e); }
+  const logo = (document.querySelector('.brand .mark img') || {}).src || '';
+  const dd = ms => { if(!ms) return '—'; const t = new Date(ms); return (t.getFullYear() + '/' + (t.getMonth() + 1) + '/' + t.getDate()).replace(/[0-9]/g, x => '٠١٢٣٤٥٦٧٨٩'[+x]); };
+  if(!c){
+    box.innerHTML = `${logo ? `<img src="${logo}" style="height:64px;">` : ''}<div style="font-size:50px;">❌</div><div style="font-size:22px;font-weight:900;color:#b3261e;">مفيش شهادة بالرقم ده</div>
+      <div style="margin-top:8px;color:#4a5672;">رقم الشهادة: <span style="font-family:monospace;direction:ltr;">${escapeHtml(serial)}</span></div>
+      <div style="margin-top:10px;font-size:13px;color:#6b7a90;">اتأكد من الرقم، أو تواصل مع مركز التميز العلمي والتكنولوجي.</div>`;
+    return;
+  }
+  const row = (k, v) => `<tr><td style="color:#6b7a90;padding:7px 4px;border-bottom:1px solid #eef1f6;width:40%;">${k}</td><td style="padding:7px 4px;border-bottom:1px solid #eef1f6;">${v}</td></tr>`;
+  box.innerHTML = `${logo ? `<img src="${logo}" style="height:64px;">` : ''}<div style="font-size:50px;">✅</div><div style="font-size:24px;font-weight:900;color:#178a2f;margin-bottom:10px;">شهادة صحيحة</div>
+    <table style="width:100%;text-align:right;font-size:15px;border-collapse:collapse;">
+      ${row('اسم المتدرب', `<b>${escapeHtml(c.name)}</b>`)}${row('البرنامج', escapeHtml(c.program))}
+      ${c.from || c.to ? row('الفترة', `${dd(c.from)} – ${dd(c.to)}${c.days ? ` (${String(c.days).replace(/[0-9]/g, x => '٠١٢٣٤٥٦٧٨٩'[+x])} يوم)` : ''}`) : ''}
+      ${row('التقدير', escapeHtml(stceGradeAr(Number(c.pct) || 0)))}${row('تاريخ الإصدار', dd(c.issuedAt))}
+      ${row('رقم الشهادة', `<span style="font-family:monospace;direction:ltr;display:inline-block;">${escapeHtml(c.serial)}</span>`)}</table>
+    <div style="font-size:12px;color:#6b7a90;margin-top:12px;">صادرة من المنصة الذكية للتدريب التفاعلي — مركز التميز العلمي والتكنولوجي</div>`;
+}
+
 (async function init(){
+  // إضافة 28 نوفمبر: لو الرابط جاي من QR الشهادة، نعرض صفحة التحقق بس.
+  try{ const vs = new URLSearchParams(location.search).get('verify'); if(vs){ await stceVerifyScreen(vs.trim()); return; } }catch(e){ console.error(e); }
   // إضافة: شاشة الترحيب بتظهر مع كل فتح جديد للمنصة، لكن مش مع Refresh في نفس التاب.
   let chosenLang = null;
   try{ chosenLang = sessionStorage.getItem('stce-welcomed-lang'); }catch(e){}
