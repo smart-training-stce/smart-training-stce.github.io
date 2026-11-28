@@ -3659,8 +3659,10 @@ function renderProgramsScreen(main){
       }
       actionHtml += stceFinalCardHtml(p);
       // تعديل 28 نوفمبر: الشهادة بعد النجاح في الاختبار النهائي بس
-      if(stcePassedFinal(p)){
-        actionHtml += `<button class="btn btn-ghost cert-btn" data-pid="${p.id}">${i18n('btn_download_cert')}</button>`;
+      if(stceCertReleased(p)){
+        actionHtml += `<button class="btn btn-ghost cert-btn" data-pid="${p.id}">🎓 ${TT('تحميل شهادتك المعتمدة', 'Download your approved certificate')}</button>`;
+      } else if(stcePassedFinal(p)){
+        actionHtml += `<div class="hint" style="margin:4px 0;">🎓 ${TT('شهادتك تحت الاعتماد، وهتوصلك هنا أول ما تتعتمد.', 'Your certificate is being approved and will appear here once it is ready.')}</div>`;
       }
     }
     html += `<div class="program-card">
@@ -3698,7 +3700,7 @@ function renderProgramsScreen(main){
     const p = findProgram(b.dataset.pid);
     e.target.disabled = true;
     e.target.textContent = i18n('cert_preparing');
-    exportCertificatePDF(p, stceCertExtra(state.traineeProfile, stceFinalAttempt(p))).finally(() => {
+    stceDownloadApprovedCert(p).finally(() => {
       e.target.disabled = false;
       e.target.textContent = i18n('btn_download_cert');
     });
@@ -4152,7 +4154,7 @@ async function stceRunExam(main, p, part){
     const patch = { answers, idx: total, status: 'submitted', score, total, pct, submittedAt: Date.now() };
     if(part === 'final'){ patch.passed = pct >= STCE_PASS_PCT; if(patch.passed) patch.serial = 'STCE-' + new Date().getFullYear() + '-' + (await sha256Hex(aid + '|' + Date.now())).slice(0, 10).toUpperCase(); }
     await save(patch);
-    if(part === 'final' && patch.passed){ try{ await stceIssueCertDoc(fdb, t, a, p); }catch(e){ console.warn('certificate record failed', e); } }
+
     if(part !== 'final'){
       const m = p.modules.find(x => x.id === part);
       if(!state.progress.completed.includes(p.id + ':' + part)) state.progress.completed.push(p.id + ':' + part);
@@ -4221,12 +4223,12 @@ function stceShowResult(main, p, a, withAnswers){
     });
   }
   html += `<div class="row" style="margin-top:14px;gap:8px;">
-    ${isFinal && a.passed ? `<button class="btn btn-primary" id="stceResCert">${i18n('btn_download_cert')}</button>` : ''}
+    ${isFinal && a.passed ? (stceCertReleased(p) ? `<button class="btn btn-primary" id="stceResCert">🎓 ${TT('تحميل شهادتك المعتمدة', 'Download your approved certificate')}</button>` : `<div class="hint" style="align-self:center;">🎓 ${TT('شهادتك تحت الاعتماد، وهتوصلك هنا أول ما تتعتمد.', 'Your certificate is being approved and will appear here once it is ready.')}</div>`) : ''}
     <button class="btn btn-ghost" id="stceResBack">${isFinal ? TT('رجوع للبرامج', 'Back to programs') : i18n('btn_back_to_content')}</button></div></div>`;
   main.innerHTML = html;
   document.getElementById('stceResBack').addEventListener('click', () => { if(isFinal) state.traineeView = 'programs'; renderAll(); });
   const c = document.getElementById('stceResCert');
-  if(c) c.addEventListener('click', () => { c.disabled = true; exportCertificatePDF(p, stceCertExtra(state.traineeProfile, a)).finally(() => { c.disabled = false; }); });
+  if(c) c.addEventListener('click', () => { c.disabled = true; stceDownloadApprovedCert(p).finally(() => { c.disabled = false; }); });
 }
 function stceCertExtra(t, a){
   const pct = a && a.total ? Math.round(100 * a.score / a.total) : 0;
@@ -4252,6 +4254,33 @@ function stceLoadCertLib(){
 }
 function stceFinalAttempt(p){ const t = state.traineeProfile; return t ? (state.myAttempts || {})[stceAttemptId(t.id, p.id, 'final')] : null; }
 function stcePassedFinal(p){ const a = stceFinalAttempt(p); return !!(a && a.status === 'submitted' && a.passed); }
+// تعديل 28 نوفمبر: الشهادة بتوصل للمتدرب بس بعد ما الأدمن يرفع النسخة المعتمدة ويبعتها
+function stceCertReleased(p){ const t = state.traineeProfile; return !!(t && t.certs && t.certs[p.id] && t.certs[p.id].status === 'released' && stcePassedFinal(p)); }
+async function stceDownloadApprovedCert(p){
+  const t = state.traineeProfile; if(!t) return;
+  try{
+    const snap = await getDoc(doc(fdb, 'certFiles', t.id + '_' + p.id));
+    if(snap.exists() && snap.data().img){ await stceSaveImageAsPdf(snap.data().img, `${TT('شهادة', 'Certificate')} - ${t.name || ''} - ${p.title}.pdf`); return; }
+  }catch(e){ console.warn('approved cert read failed', e); }
+  await exportCertificatePDF(p, stceCertExtra(t, stceFinalAttempt(p)));
+}
+function stceSaveImageAsPdf(dataUrl, fileName){
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      try{
+        const land = im.width > im.height;
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF(land ? 'l' : 'p', 'pt', 'a4');
+        const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+        const k = Math.min(W / im.width, H / im.height), w = im.width * k, h = im.height * k;
+        pdf.addImage(dataUrl, 'JPEG', (W - w) / 2, (H - h) / 2, w, h);
+        pdf.save(fileName); res();
+      }catch(e){ rej(e); }
+    };
+    im.onerror = rej; im.src = dataUrl;
+  });
+}
 
 // كارت الاختبار النهائي في شاشة البرامج
 function stceFinalCardHtml(p){
@@ -4575,7 +4604,6 @@ function stceWireTraineeExamButtons(main){
       const atts = await stceLoadAttemptsFor({ tid: t.id, pid: p.id });
       const f = atts.find(a => a.part === 'final' && a.status === 'submitted');
       if(!f || !f.passed){ alert(TT('المتدرب ده لسه ما نجحش في الاختبار النهائي، فمفيش شهادة.', 'This trainee has not passed the final exam yet, so there is no certificate.')); return; }
-      try{ await stceIssueCertDoc(trainerDb, t, f, p); }catch(e){ console.warn(e); }
       await exportCertificatePDF(p, stceCertExtra(t, f));
     }catch(e){ console.error(e); alert(i18n('err_generic_retry')); }
     finally{ b.disabled = false; }
@@ -4599,6 +4627,119 @@ function stceWireTraineeExamButtons(main){
   }));
 }
 
+
+
+/* ===== إضافة 28 نوفمبر: دورة اعتماد الشهادات (وضع المحاضر) =====
+   تنزيل كل شهادات البرنامج في PDF واحد ← اعتمادها من رئيس مجلس الإدارة ← رفع صورة كل
+   شهادة معتمدة ← إرسالها للمتدرب (trainees/{id}.certs[pid].status = 'released').
+   صورة الشهادة المعتمدة في certFiles/{tid_pid}، وسجل التحقق بالـ QR بيتعمل وقت الإرسال بس. */
+async function stceCertRows(p){
+  const atts = (await stceLoadAttemptsFor({ pid: p.id })).filter(a => a.part === 'final' && a.status === 'submitted' && a.passed);
+  return atts.map(a => { const t = (state.traineeProfiles || []).find(x => x.id === a.tid); return t ? { t, a, st: ((t.certs || {})[p.id] || {}).status || '' } : null; }).filter(Boolean)
+    .sort((x, y) => (x.t.name || '').localeCompare(y.t.name || '', 'ar'));
+}
+const STCE_CERT_ST = { '': ['لسه', 'Not yet'], downloaded: ['اتنزّلت للاعتماد', 'Downloaded'], uploaded: ['المعتمدة اترفعت', 'Approved copy uploaded'], released: ['اتبعتت للمتدرب ✅', 'Sent ✅'] };
+async function stceSetCertStatus(t, pid, status){
+  const val = Object.assign({}, (t.certs || {})[pid] || {}, { status, at: Date.now() });
+  if(status === 'released') val.releasedAt = Date.now();
+  await setDoc(doc(trainerDb, 'trainees', t.id), { certs: { [pid]: val } }, { merge: true });
+  t.certs = Object.assign({}, t.certs || {}, { [pid]: val });
+}
+async function stceRenderCertsCard(p){
+  const box = document.getElementById('stceCertsCard'); if(!box) return;
+  box.innerHTML = `<div class="step-divider" style="margin-top:22px;"><h3 style="margin:0;">🎓 ${TT('الشهادات', 'Certificates')}</h3></div><div class="hint">⏳ …</div>`;
+  let rows = [];
+  try{ rows = await stceCertRows(p); }catch(e){ console.error(e); box.innerHTML += `<div class="hint">${TT('ماقدرناش نحمّل الشهادات.', 'Could not load certificates.')}</div>`; return; }
+  const cnt = k => rows.filter(r => r.st === k).length;
+  box.innerHTML = `<div class="step-divider" style="margin-top:22px;"><h3 style="margin:0;">🎓 ${TT('الشهادات', 'Certificates')} (${rows.length})</h3>
+    <div class="hint" style="margin-top:2px;">${TT('الخطوات: نزّلي كل الشهادات ← اعتمديها ← ارفعي صورة كل شهادة معتمدة ← ابعتيها للمتدرب. المتدرب ما بيشوفش شهادته غير بعد الإرسال.', 'Steps: download all ← get them approved ← upload each approved scan ← send to the trainee. Trainees only see their certificate after it is sent.')}</div></div>
+    ${rows.length ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0;">
+      <button class="btn btn-ghost" id="stceCertAll" type="button">📥 ${TT('تنزيل كل الشهادات (PDF واحد)', 'Download all (one PDF)')}</button>
+      <button class="btn btn-primary" id="stceCertSendAll" type="button" ${cnt('uploaded') ? '' : 'disabled'}>📤 ${TT('ابعت كل المعتمدة', 'Send all approved')} (${cnt('uploaded')})</button></div>
+    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
+      <tr style="background:#f0f3f8;"><th style="text-align:start;padding:6px;">${TT('المتدرب', 'Trainee')}</th><th style="text-align:start;padding:6px;">${TT('رقم الشهادة', 'No.')}</th><th style="text-align:start;padding:6px;">${TT('الحالة', 'Status')}</th><th style="padding:6px;"></th></tr>
+      ${rows.map((r, i) => `<tr style="border-top:1px solid #e3e8ef;"><td style="padding:6px;">${escapeHtml(r.t.name || '')}<div class="hint">${escapeHtml(stceGradeAr(r.a.pct))} · ${r.a.pct}%</div></td>
+        <td style="padding:6px;font-family:monospace;white-space:nowrap;">${escapeHtml(r.a.serial || '')}</td>
+        <td style="padding:6px;">${TT(...STCE_CERT_ST[r.st] || STCE_CERT_ST[''])}</td>
+        <td style="padding:6px;white-space:nowrap;">
+          <button type="button" class="btn btn-ghost stce-c-dl" data-i="${i}" title="${TT('تنزيل', 'Download')}">📥</button>
+          <button type="button" class="btn btn-ghost stce-c-up" data-i="${i}">⬆️ ${TT('رفع المعتمدة', 'Upload approved')}</button>
+          ${r.st === 'uploaded' || r.st === 'released' ? `<button type="button" class="btn btn-ghost stce-c-view" data-i="${i}" title="${TT('معاينة', 'Preview')}">👁</button>` : ''}
+          ${r.st === 'uploaded' ? `<button type="button" class="btn btn-primary stce-c-send" data-i="${i}">📤 ${TT('ابعت', 'Send')}</button>` : ''}
+        </td></tr>`).join('')}
+    </table></div>
+    <input type="file" id="stceCertFile" accept="image/*" style="display:none;">
+    <div class="hint" id="stceCertMsg" style="margin-top:6px;"></div>` : `<div class="hint">${TT('لسه مفيش حد نجح في الاختبار النهائي للبرنامج ده.', 'Nobody has passed the final exam for this program yet.')}</div>`}`;
+  if(!rows.length) return;
+  const msg = t => { const m = document.getElementById('stceCertMsg'); if(m) m.textContent = t; };
+  document.getElementById('stceCertAll').addEventListener('click', async (ev) => {
+    ev.target.disabled = true; msg(TT('⏳ بنجهّز الشهادات…', '⏳ Preparing…'));
+    try{
+      await stceExportCertsPdf(p, rows, (i, n) => msg(TT(`⏳ شهادة ${i} من ${n}…`, `⏳ Certificate ${i} of ${n}…`)));
+      for(const r of rows) if(!r.st) await stceSetCertStatus(r.t, p.id, 'downloaded');
+      msg(TT('✓ اتنزّل الملف. بعد الاعتماد ارفعي صورة كل شهادة.', '✓ Downloaded. After approval, upload each scan.'));
+      stceRenderCertsCard(p);
+    }catch(e){ console.error(e); msg(TT('حصلت مشكلة في تجهيز الملف.', 'Could not prepare the file.')); ev.target.disabled = false; }
+  });
+  box.querySelectorAll('.stce-c-dl').forEach(b => b.addEventListener('click', async () => { const r = rows[+b.dataset.i]; b.disabled = true; try{ await stceExportCertsPdf(p, [r]); if(!r.st) await stceSetCertStatus(r.t, p.id, 'downloaded'); stceRenderCertsCard(p); }catch(e){ console.error(e); b.disabled = false; } }));
+  let upRow = null;
+  const fi = document.getElementById('stceCertFile');
+  box.querySelectorAll('.stce-c-up').forEach(b => b.addEventListener('click', () => { upRow = rows[+b.dataset.i]; fi.value = ''; fi.click(); }));
+  fi.addEventListener('change', async () => {
+    const f = fi.files && fi.files[0]; if(!f || !upRow) return;
+    if(!/^image\//.test(f.type)){ msg(TT('اختاري صورة (JPG أو PNG).', 'Choose an image (JPG or PNG).')); return; }
+    msg(TT('⏳ بنرفع الشهادة المعتمدة…', '⏳ Uploading…'));
+    try{
+      let img = await compressImageFile(f, 1700, 0.82);
+      if(img.length > 950000) img = await compressImageFile(f, 1400, 0.7);
+      if(img.length > 950000) img = await compressImageFile(f, 1200, 0.6);
+      await setDoc(doc(trainerDb, 'certFiles', upRow.t.id + '_' + p.id), { tid: upRow.t.id, pid: p.id, orgId: upRow.t.orgId || 'stce', serial: upRow.a.serial || '', img, at: Date.now() });
+      await stceSetCertStatus(upRow.t, p.id, upRow.st === 'released' ? 'released' : 'uploaded');
+      msg(TT(`✓ اترفعت شهادة ${upRow.t.name}.`, `✓ Uploaded for ${upRow.t.name}.`));
+      stceRenderCertsCard(p);
+    }catch(e){ console.error(e); msg(TT('ماقدرناش نرفع الصورة. جرّبي تاني.', 'Upload failed. Try again.')); }
+  });
+  box.querySelectorAll('.stce-c-view').forEach(b => b.addEventListener('click', async () => {
+    const r = rows[+b.dataset.i];
+    try{ const snap = await getDoc(doc(trainerDb, 'certFiles', r.t.id + '_' + p.id)); if(snap.exists()){ const w = window.open(); if(w) w.document.write(`<img src="${snap.data().img}" style="max-width:100%">`); } }catch(e){ console.error(e); }
+  }));
+  const send = async (list) => {
+    for(const r of list){ await stceSetCertStatus(r.t, p.id, 'released'); try{ await stceIssueCertDoc(trainerDb, r.t, r.a, p); }catch(e){ console.warn('cert record failed', e); } }
+  };
+  box.querySelectorAll('.stce-c-send').forEach(b => b.addEventListener('click', async () => {
+    const r = rows[+b.dataset.i];
+    if(!confirm(TT(`هتتبعت الشهادة المعتمدة لـ ${r.t.name} وهيقدر ينزّلها من شاشته. تكمل؟`, `Send the approved certificate to ${r.t.name}?`))) return;
+    b.disabled = true; try{ await send([r]); stceRenderCertsCard(p); }catch(e){ console.error(e); b.disabled = false; alert(i18n('err_generic_retry')); }
+  }));
+  const sa = document.getElementById('stceCertSendAll');
+  sa.addEventListener('click', async () => {
+    const list = rows.filter(r => r.st === 'uploaded');
+    if(!list.length || !confirm(TT(`هيتبعت ${list.length} شهادة معتمدة للمتدربين. تكمل؟`, `Send ${list.length} approved certificates?`))) return;
+    sa.disabled = true; try{ await send(list); stceRenderCertsCard(p); }catch(e){ console.error(e); sa.disabled = false; alert(i18n('err_generic_retry')); }
+  });
+}
+// ملف PDF واحد فيه شهادة في كل صفحة
+async function stceExportCertsPdf(p, rows, onProgress){
+  const lib = await stceLoadCertLib();
+  try{ await Promise.all(["700 34px Amiri", "700 66px 'Reem Kufi'", "900 22px Cairo", "60px Anton", "42px 'Great Vibes'", "700 30px Tinos"].map(f => document.fonts.load(f))); }catch(e){}
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF('p', 'pt', 'a4');
+  const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+  for(let i = 0; i < rows.length; i++){
+    if(onProgress) onProgress(i + 1, rows.length);
+    const x = stceCertExtra(rows[i].t, rows[i].a);
+    const el = lib.build({ lang: x.certLang === 'en' ? 'en' : 'ar', name: x.name || '', program: p.title, days: x.days, from: x.from, to: x.to, grade: x.grade, serial: x.serial, issued: x.issued, verifyUrl: stceVerifyUrl(x.serial) });
+    el.style.position = 'fixed'; el.style.left = '-9999px'; el.style.top = '0';
+    document.body.appendChild(el);
+    try{
+      await Promise.all([...el.querySelectorAll('img')].map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+      const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+      if(i) pdf.addPage();
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, W, H);
+    } finally { el.remove(); }
+  }
+  pdf.save(rows.length > 1 ? `${TT('شهادات', 'Certificates')} - ${p.title}.pdf` : `${TT('شهادة', 'Certificate')} - ${rows[0].t.name || ''} - ${p.title}.pdf`);
+}
 
 function renderSidebarOnly(){ renderTraineeProgramSidebar(document.getElementById('sidebar')); }
 
@@ -5884,6 +6025,7 @@ function renderContentTab(el, p){
       <button class="btn btn-primary" id="saveProgBtn">${i18n('btn_save_program')}</button>
     </div>
     ${stceBankCardHtml(p)}
+    <div id="stceCertsCard"></div>
 
     <div class="step-divider">
       <h3 style="margin:0;">${i18n('step1_syllabus_title')}</h3>
@@ -5975,6 +6117,7 @@ function renderContentTab(el, p){
   });
 
   stceWireBankCard(p);
+  stceRenderCertsCard(p);
   document.getElementById('saveProgBtn').addEventListener('click', async () => {
     p.title = document.getElementById('progTitle').value.trim() || p.title;
     p.cost = parseFloat(document.getElementById('progCost').value) || 0;
