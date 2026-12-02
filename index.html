@@ -8500,17 +8500,38 @@ async function fetchCachedAudioWait(key, ms){
 }
 // بيشغّل صوت الوحدة المربوط بيها مباشرة (من غير ما يكتب نص شرح ولا يسأل الذكاء الاصطناعي).
 // لو مفيش ربط أو الملف مش موجود بيرجّع null، والزرار يكمّل بالطريقة القديمة بالظبط.
+// تعديل 2 ديسمبر: التشغيل التاني لنفس الوحدة بيستخدم نفس مشغّل الصوت ويبدأ من الأول على طول
+// (قبل كده كان بيعمل طلب جديد للملف، وبعض المتصفحات زي Edge كانت بترفض التشغيل التاني
+// فيشتغل الصوت الاحتياطي). ولو التشغيل فشل لأي سبب، بنجرب مرة كمان بطلب جديد للملف.
+let stcePinnedLast = null;
 async function playPinnedUnitAudio(pid, m){
   const e = ttsPinFor(pid, m);
   if(!e) return null;
+  const id = pid + ':' + (m && m.id) + ':' + e.k;
+  if(stcePinnedLast && stcePinnedLast.id === id && stcePinnedLast.audio){
+    const a = stcePinnedLast.audio;
+    stopAllSpeech();
+    currentAudio = a;
+    try{ a.currentTime = 0; }catch(err){}
+    try{ await a.play(); return a; }
+    catch(err){ console.warn('pinned replay failed, reloading the file', err); stcePinnedLast = null; }
+  }
   const url = await fetchCachedAudioRetry(e.k);
   if(!url) return null;
-  stopAllSpeech();
-  currentAudio = new Audio(url);
-  currentAudio.preload = 'auto';
-  currentAudio.volume = 1;
-  await currentAudio.play();
-  return currentAudio;
+  const tryPlay = async (src) => {
+    stopAllSpeech();
+    const a = new Audio(src);
+    a.preload = 'auto';
+    a.volume = 1;
+    currentAudio = a;
+    await a.play();
+    return a;
+  };
+  let a;
+  try{ a = await tryPlay(url); }
+  catch(err){ console.warn('pinned play failed, retrying with a fresh request', err); a = await tryPlay(url + '?r=' + Date.now()); }
+  stcePinnedLast = { id, audio: a };
+  return a;
 }
 // ربط الأصوات القديمة: بيدوّر في قائمة المخزن على صوت محفوظ باسم الوحدة (اللي بيتكتب مع كل
 // ملف وقت التخزين)، ويربطه بيها من غير أي توليد جديد. للأدمن بس.
