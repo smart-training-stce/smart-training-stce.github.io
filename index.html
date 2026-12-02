@@ -8449,20 +8449,38 @@ async function tryPlayFromTtsCache(text, provider, tts, myGen, legacyText){
    منفصل عن البرامج، فحفظ البرامج من أي تاب مش بيلمسه. الربط بيتشال بس لما محتوى الوحدة
    يتغيّر فعلًا. */
 function ttsPinId(m){ return (m && m.id) ? String(m.id) : 't:' + localized(m && m.title, state.lang); }
-function ttsPinFor(pid, m){
+// تعديل 2 ديسمبر: الصوت المربوط بيشتغل حتى لو صوت المدرب اتغيّر في الإعدادات بعد التخزين
+// (قبل كده كان بيتجاهَل ويشتغل الصوت الاحتياطي). التحقق من الصوت بقى بس وقت «توليد وتخزين
+// صوت البرنامج» (strictVoice)، عشان لو غيّرتي الصوت عن قصد تقدري تخزّني بالصوت الجديد.
+function ttsPinFor(pid, m, strictVoice){
   const pins = (state.ttsPins && pid && state.ttsPins[pid]) || null;
   const e = pins && pins[ttsPinId(m)];
   if(!e || !e.k || e.lang !== state.lang) return null;
-  const g = geminiTtsConfig();
-  if(e.voice && g.voice && e.voice !== g.voice) return null;
+  if(strictVoice){
+    const g = geminiTtsConfig();
+    if(e.voice && g.voice && e.voice !== g.voice) return null;
+  }
   return e;
 }
+// المخزن ساعات بيتأخر في أول طلب (بيصحى)، فبنحاول مرة تانية بمهلة أطول قبل ما نقول «مش موجود».
+async function fetchCachedAudioRetry(key){ return (await fetchCachedAudioWait(key, 8000)) || (await fetchCachedAudioWait(key, 15000)); }
 async function ttsPinSave(pid, m, key, src){
   if(!pid || !m || !key) return;
   const id = ttsPinId(m);
   const e = { k: key, lang: state.lang, voice: (src === 'relink') ? '' : (geminiTtsConfig().voice || ''), at: new Date().toISOString(), src: src || '' };
   state.ttsPins = state.ttsPins || {}; state.ttsPins[pid] = state.ttsPins[pid] || {}; state.ttsPins[pid][id] = e;
   await setDoc(doc(trainerDb, 'platform', 'config'), { ttsPins: { [pid]: { [id]: e } } }, { merge: true });
+}
+// إضافة 2 ديسمبر: حفظ الربط بيحاول 3 مرات، ولو فضل فاشل بيتسجل في قايمة بتظهر للأدمن
+// (قبل كده كان بيفشل في السر: الملف يتخزن والربط ما يتسجلش).
+const stcePinFailures = [];
+async function ttsPinSaveSafe(pid, m, key, src){
+  for(let i = 0; i < 3; i++){
+    try{ await ttsPinSave(pid, m, key, src); return true; }
+    catch(e){ console.error('pin save failed (try ' + (i + 1) + ')', e); await new Promise(r => setTimeout(r, 2000 * (i + 1))); }
+  }
+  stcePinFailures.push(localized(m && m.title, state.lang));
+  return false;
 }
 async function ttsPinClear(pid, m){
   if(!pid || !m) return;
@@ -8485,7 +8503,7 @@ async function fetchCachedAudioWait(key, ms){
 async function playPinnedUnitAudio(pid, m){
   const e = ttsPinFor(pid, m);
   if(!e) return null;
-  const url = await fetchCachedAudioWait(e.k, 8000);
+  const url = await fetchCachedAudioRetry(e.k);
   if(!url) return null;
   stopAllSpeech();
   currentAudio = new Audio(url);
@@ -8539,7 +8557,9 @@ window.__stceTtsRelink = async function(pid, onMsg){
     const m = mods[i], title = localized(m.title, state.lang);
     if(onMsg) onMsg(`(${i + 1}/${mods.length}) ${title}…`);
     const cur = ttsPinFor(pid, m);
-    if(cur && await fetchCachedAudioWait(cur.k, 8000)){ already++; done.push({ n: i + 1, title, r: 'already' }); continue; }
+    if(cur && await fetchCachedAudioRetry(cur.k)){ already++; done.push({ n: i + 1, title, r: 'already' }); continue; }
+    // تعديل 2 ديسمبر: الوحدة المربوطة ما بتتربطش من جديد أبدًا، حتى لو المخزن ما ردّش دلوقتي.
+    if(cur){ already++; done.push({ n: i + 1, title, r: 'noresp' }); continue; }
     // 1) الصوت المتخزن لنص الشرح الحالي (نفس اللي شاشة الحالة بتلاقيه)
     let key = null;
     for(const k of await ttsKeysForScript(m)){ if(await fetchCachedAudioWait(k, 8000)){ key = k; break; } }
@@ -8599,8 +8619,10 @@ async function ttsAudioSeconds(key){
   }catch(e){ return null; }
   finally{ clearTimeout(timer); }
 }
+let stceStatusListing = null;
 window.__stceTtsStatus = async function(pid, onProgress, withDuration){
   if(!window.__stceAdminOK) return null;
+  stceStatusListing = null;
   const p = (state.programs || []).find(x => x.id === pid);
   if(!p) return null;
   const tts = state.ttsSettings || {};
@@ -8613,17 +8635,28 @@ window.__stceTtsStatus = async function(pid, onProgress, withDuration){
     if(onProgress) onProgress(i + 1, mods.length);
     const hasScript = !!(m.lectureScript && m.lectureScriptLang === state.lang);
     const w = hasScript ? words(stripFormattingForSpeech(m.lectureScript)) : 0;
-    let found = null, pinned = false;
+    let found = null, pinned = false, autoLinked = false, noresp = false;
     try{
       const pinE = ttsPinFor(pid, m);
-      if(pinE && await fetchCachedAudioWait(pinE.k, 8000)){ found = pinE.k; pinned = true; }
-      else if(hasScript){
-        const keys = await ttsKeysForScript(m);
-        const hits = await Promise.all(keys.map(k => fetchCachedAudio(k)));
-        const h = hits.findIndex(Boolean); if(h >= 0) found = keys[h];
+      if(pinE){
+        // مربوطة: بنتأكد إن الملف موجود بس، وما بنغيّرش الربط أبدًا.
+        if(await fetchCachedAudioRetry(pinE.k)){ found = pinE.k; pinned = true; } else noresp = true;
+      } else {
+        // مش مربوطة: بندوّر على صوتها في المخزن (بنص الشرح، أو باسم الوحدة)، ولو لقيناه بنربطه.
+        if(hasScript){
+          const keys = await ttsKeysForScript(m);
+          const hits = await Promise.all(keys.map(k => fetchCachedAudio(k)));
+          const h = hits.findIndex(Boolean); if(h >= 0) found = keys[h];
+        }
+        if(!found && m.id){
+          if(stceStatusListing === null){ const token = await getTtsCacheToken(); stceStatusListing = token ? await ttsListAll(token) : []; }
+          const cands = stceStatusListing.filter(x => { const ids = ttsLabelIds(x.label); return ids && ids.pid === pid && ids.mid === String(m.id); }).sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+          for(const c of cands){ if(await fetchCachedAudioWait(c.key, 8000)){ found = c.key; break; } }
+        }
+        if(found && await ttsPinSaveSafe(pid, m, found, 'relink')){ pinned = true; autoLinked = true; }
       }
     }catch(e){ out.push({ n: i + 1, title, status: 'error', words: w }); continue; }
-    const it = { n: i + 1, title, status: found ? 'cached' : (hasScript ? 'missing' : 'noscript'), pinned, words: w };
+    const it = { n: i + 1, title, status: noresp ? 'noresp' : (found ? 'cached' : (hasScript ? 'missing' : 'noscript')), pinned, autoLinked, words: w };
     if(found && withDuration) it.sec = await ttsAudioSeconds(found);
     out.push(it);
   }
@@ -8898,8 +8931,10 @@ async function generateTtsCacheForProgram(){
       let stage = 'script';
       try{
         // إضافة: الوحدة اللي صوتها مربوط بيها وموجود في المخزن مش محتاجة أي حاجة.
-        const pinE = ttsPinFor(p.id, m);
+        const pinE = ttsPinFor(p.id, m, true);
         if(pinE && await ttsCacheExists(pinE.k)){ skipped++; continue; }
+        // تعديل 2 ديسمبر: الوحدة المربوطة ما بتتولّدش ولا بتتربط من جديد لو المخزن بس ما ردّش.
+        if(pinE && !(await fetchCachedAudioRetry(pinE.k))){ skipped++; say(`(${i + 1}/${modules.length}) ${mTitle}: مربوطة، بس المخزن ما ردّش دلوقتي، اتسابت زي ما هي.`); continue; }
         // لو سكريبت الشرح فشل يتولّد، بنسيب الوحدة دي من غير تخزين (المتدرب
         // ساعتها هيتولّد له سكريبت جديد بنص مختلف، فالتخزين مش هيفيد).
         // لو الذكاء الاصطناعي رفض كتابة نص الشرح عشان الزحمة أو حد الدقيقة، بنستنى
@@ -8927,7 +8962,7 @@ async function generateTtsCacheForProgram(){
         if(!text || !text.trim()){ skipped++; continue; }
         stage = 'key';
         const key = useGemini ? await geminiCacheKey(text, g) : await ttsCacheKey(text, provider, voice, state.lang);
-        if(await ttsCacheExists(key)){ skipped++; ttsPinSave(p.id, m, key, 'exists').catch(e => console.error('pin save failed', e)); continue; }
+        if(await ttsCacheExists(key)){ skipped++; if(!ttsPinFor(p.id, m)) await ttsPinSaveSafe(p.id, m, key, 'exists'); continue; }
         stage = 'voice';
         if(useGemini){
           const gen = await generateGeminiAudio(text, g, (k, n) => say(`(${i + 1}/${modules.length}) ${mTitle}… Gemini جزء ${k} من ${n}`));
@@ -8935,7 +8970,7 @@ async function generateTtsCacheForProgram(){
           stage = 'save';
           await ttsCachePut(key, gen.blob, ttsCacheLabel(p, m), token);
           await partDel(gen.partKeys);
-          ttsPinSave(p.id, m, key, 'cache').catch(e => console.error('pin save failed', e));
+          await ttsPinSaveSafe(p.id, m, key, 'cache');
           saved++;
           bytes += gen.blob.size || 0;
           continue;
@@ -8945,7 +8980,7 @@ async function generateTtsCacheForProgram(){
           : await fetchElevenLabsAudio(text, tts.apiKey, voice);
         stage = 'save';
         await ttsCachePut(key, blob, ttsCacheLabel(p, m), token);
-        ttsPinSave(p.id, m, key, 'cache').catch(e => console.error('pin save failed', e));
+        await ttsPinSaveSafe(p.id, m, key, 'cache');
         saved++;
         bytes += blob.size || 0;
       }catch(e){
@@ -8976,7 +9011,9 @@ async function generateTtsCacheForProgram(){
       say(`وقفت: خلص حد Gemini المجاني النهارده (10 طلبات في اليوم). اتخزن ${saved} وحدة (${mb} ميجا)، والأجزاء اللي اتولّدت من الوحدة الحالية محفوظة على جهازك` + (failed > 1 ? `، و${failed - 1} وحدة فشلت قبلها` : '') + `. دوس توليد تاني بكرة على نفس البرنامج وهيكمّل من مكان ما وقف.` + (failed > 1 && lastPrevErr ? ' — ' + lastPrevErr : ''));
       return;
     }
-    say(`خلصت: ${saved} وحدة اتخزنت (${mb} ميجا)، ${skipped} كانت محفوظة قبل كده أو فاضية، ${failed} فشلت.` + (lastErr ? ' — ' + lastErr : ''));
+    say(`خلصت: ${saved} وحدة اتخزنت (${mb} ميجا)، ${skipped} كانت محفوظة قبل كده أو فاضية، ${failed} فشلت.` + (lastErr ? ' — ' + lastErr : '')
+      + (stcePinFailures.length ? ` ⚠️ ${stcePinFailures.length} وحدة اتخزّن صوتها بس الربط ما اتسجلش (${stcePinFailures.join('، ')}). دوس «📋 حالة صوت الوحدات» وهي هتربطها لوحدها.` : ''));
+    stcePinFailures.length = 0;
   }finally{
     if(btn) btn.disabled = false;
   }
