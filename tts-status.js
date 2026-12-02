@@ -11,7 +11,8 @@
   'use strict';
   const LBL = {
     cached: ['✅', 'متخزن'],
-    missing: ['⚠️', 'مش متخزن: هيتشغّل بالصوت الاحتياطي'],
+    missing: ['⚠️', 'مفيش صوت متخزن للوحدة دي: هيتشغّل بالصوت الاحتياطي'],
+    noresp: ['⏳', 'مربوطة، بس المخزن ما ردّش وقت الفحص (الربط ما اتغيّرش، جرّب الفحص تاني)'],
     noscript: ['📝', 'لسه ملهاش نص شرح'],
     error: ['❔', 'ماقدرناش نتأكد (جرّب تاني)']
   };
@@ -52,7 +53,7 @@
     try{
       const res = await window.__stceTtsStatus(pid, (k, n) => { box.textContent = `بيفحص الوحدة ${k} من ${n}…`; }, true);
       if(!res){ box.textContent = 'ماقدرناش نلاقي البرنامج ده.'; return; }
-      const c = { cached: 0, missing: 0, noscript: 0, error: 0 };
+      const c = { cached: 0, missing: 0, noscript: 0, error: 0, noresp: 0 };
       res.items.forEach(it => { c[it.status] = (c[it.status] || 0) + 1; });
       const need = c.missing + c.noscript;
       const exact = res.items.reduce((a, it) => a + (it.sec || 0), 0), est = res.items.reduce((a, it) => a + (it.est || 0), 0);
@@ -62,7 +63,7 @@
         ? `<div style="margin-bottom:6px;color:#9a3b41;">فيه ${need} وحدة محتاجة تخزين. دوس «توليد وتخزين صوت البرنامج» وهو هيخزّن الناقص بس ويعدّي اللي متخزن.</div>`
         : `<div style="margin-bottom:6px;color:#1f7a4a;">كل الوحدات متخزنة ✓</div>`;
       html += '<div style="max-height:320px;overflow:auto;border:1px solid #e3e8ef;border-radius:8px;padding:6px 8px;background:#fff;">';
-      res.items.forEach(it => { const [ic, tx] = LBL[it.status] || LBL.error; html += `<div style="padding:3px 0;border-bottom:1px solid #f1f3f6;">${ic} ${it.n}. ${esc(it.title)} <span style="color:#6c747d;">— ${tx}${it.pinned ? ' (مربوط بالوحدة)' : ''}</span>${it.sec ? ` <b>⏱️ ${fmt(it.sec)}</b>` : it.est ? ` <span style="color:#6c747d;">⏱️ حوالي ${fmt(it.est)}</span>` : ''}</div>`; });
+      res.items.forEach(it => { const [ic, tx] = LBL[it.status] || LBL.error; html += `<div style="padding:3px 0;border-bottom:1px solid #f1f3f6;">${ic} ${it.n}. ${esc(it.title)} <span style="color:#6c747d;">— ${tx}${it.autoLinked ? ' (لقيناه في المخزن واتربط دلوقتي ✓)' : ''}${it.pinned && !it.autoLinked ? ' (مربوط بالوحدة)' : ''}</span>${it.sec ? ` <b>⏱️ ${fmt(it.sec)}</b>` : it.est ? ` <span style="color:#6c747d;">⏱️ حوالي ${fmt(it.est)}</span>` : ''}</div>`; });
       html += '</div>';
       box.innerHTML = html;
     }catch(e){
@@ -81,7 +82,7 @@
       const res = await window.__stceTtsRelink(pid, msg => { box.textContent = msg; });
       if(!res){ box.textContent = 'ماقدرناش نلاقي البرنامج ده.'; return; }
       if(res.error === 'no_token'){ box.textContent = 'محتاج كلمة سر المخزن: دوس «توليد وتخزين صوت البرنامج» مرة والصق كلمة السر، وبعدين جرّب تاني.'; return; }
-      const R = { linked: ['🔗', 'اتربط بصوته القديم'], already: ['✅', 'مربوط من قبل'], none: ['⚠️', 'ملوش صوت قديم في المخزن'] };
+      const R = { linked: ['🔗', 'اتربط بصوته القديم'], already: ['✅', 'مربوط من قبل'], noresp: ['⏳', 'مربوط من قبل (المخزن ما ردّش دلوقتي، والربط ما اتغيّرش)'], none: ['⚠️', 'ملوش صوت قديم في المخزن'] };
       let html = `<div style="font-weight:700;margin-bottom:6px;">${esc(res.program)}: اتربط ${res.linked} وحدة من غير أي تخزين جديد، و${res.already} كانت مربوطة، و${res.none} ملهاش صوت قديم.</div>`;
       if(res.none) html += `<div style="margin-bottom:6px;color:#9a3b41;">الوحدات اللي ملهاش صوت قديم بس هي اللي محتاجة «توليد وتخزين صوت البرنامج».</div>`;
       html += '<div style="max-height:320px;overflow:auto;border:1px solid #e3e8ef;border-radius:8px;padding:6px 8px;background:#fff;">';
