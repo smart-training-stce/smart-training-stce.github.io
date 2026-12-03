@@ -3956,7 +3956,7 @@ function renderTraineeProgramMain(main){
     try{
       let dg = document.getElementById('stcePinDiagNote');
       if(!dg){ dg = document.createElement('div'); dg.id = 'stcePinDiagNote'; dg.style.cssText = 'font-size:12px;color:#7a5a00;background:#fff7e0;border-radius:8px;padding:6px 10px;margin-top:8px;direction:ltr;text-align:left;word-break:break-word;'; speakBtn.parentNode.insertAdjacentElement('afterend', dg); }
-      dg.textContent = pinnedPlayer ? '✓ pinned audio (v3dec2)' : ('⚠ fallback voice (v3dec2) — ' + (stcePinDiag || 'unknown') + ' | unit ' + (m && m.id) + ' | lang ' + state.lang);
+      dg.textContent = pinnedPlayer ? ('✓ pinned audio (v3dec3' + (stcePinDirect ? ', direct' : '') + ')') : ('⚠ fallback voice (v3dec3) — ' + (stcePinDiag || 'unknown') + ' | unit ' + (m && m.id) + ' | lang ' + state.lang);
       if(!pinnedPlayer && stcePinDiagUrl){ const ln = document.createElement('a'); ln.href = stcePinDiagUrl; ln.target = '_blank'; ln.rel = 'noopener'; ln.textContent = ' ▶ افتح ملف الصوت مباشرة'; ln.style.cssText = 'display:block;margin-top:4px;font-weight:700;direction:rtl;text-align:right;'; dg.appendChild(ln); }
     }catch(_){}
     if(pinnedPlayer){ speakBtn.textContent = i18n('btn_stop_voice'); pinnedPlayer.onended = () => { speakBtn.textContent = defaultSpeakLabel; }; return; }
@@ -8513,7 +8513,7 @@ async function fetchCachedAudioWait(key, ms){
 // فيشتغل الصوت الاحتياطي). ولو التشغيل فشل لأي سبب، بنجرب مرة كمان بطلب جديد للملف.
 let stcePinnedLast = null;
 // إضافة 3 ديسمبر (تشخيص مؤقت): سبب عدم تشغيل الصوت المربوط بيتسجل هنا ويظهر تحت زرار «اسمع الشرح».
-let stcePinDiag = '', stcePinDiagUrl = '', stceHeadLastErr = '';
+let stcePinDiag = '', stcePinDiagUrl = '', stceHeadLastErr = '', stcePinDirect = false;
 function stcePinNoPinReason(pid, m){
   const pins = state.ttsPins || {};
   const all = pins[pid];
@@ -8538,7 +8538,12 @@ async function playPinnedUnitAudio(pid, m){
     catch(err){ console.warn('pinned replay failed, reloading the file', err); stcePinnedLast = null; }
   }
   const t0 = Date.now();
-  const url = await fetchCachedAudioRetry(e.k);
+  let url = await fetchCachedAudioRetry(e.k);
+  // تعديل 3 ديسمبر: بعض المتصفحات (زي Edge على الموبايل) بتمنع سؤال المخزن قبل ما يخرج
+  // (Failed to fetch)، مع إن الملف نفسه بيشتغل عادي. فلو السؤال اتمنع أو ما وصلش (مش رد صريح
+  // من المخزن زي 404)، بنشغّل الملف المربوط على طول، ولو فشل بنروح للصوت الاحتياطي زي الأول.
+  stcePinDirect = false;
+  if(!url && !/^HTTP /.test(stceHeadLastErr || '')){ url = `${TTS_CACHE_URL}/a/${e.k}`; stcePinDirect = true; }
   if(!url){ stcePinDiagUrl = `${TTS_CACHE_URL}/a/${e.k}`; stcePinDiag = 'noresp: ' + (stceHeadLastErr || '?') + ' (' + Math.round((Date.now() - t0) / 1000) + 's) key ' + String(e.k).slice(0, 10) + ' src ' + (e.src || '-') + ' at ' + String(e.at || '').slice(0, 10); return null; }
   const tryPlay = async (src) => {
     stopAllSpeech();
@@ -8554,7 +8559,7 @@ async function playPinnedUnitAudio(pid, m){
   catch(err){
     console.warn('pinned play failed, retrying with a fresh request', err);
     try{ a = await tryPlay(url + '?r=' + Date.now()); }
-    catch(err2){ stcePinDiag = 'blocked: browser refused (' + ((err2 && err2.name) || '') + ' ' + ((err2 && err2.message) || '').slice(0, 80) + ') after ' + Math.round((Date.now() - t0) / 1000) + 's'; throw err2; }
+    catch(err2){ if(stcePinDirect){ stcePinDiagUrl = url; } stcePinDiag = (stcePinDirect ? 'direct play failed after check blocked [' + (stceHeadLastErr || '') + '] — ' : '') + 'blocked: browser refused (' + ((err2 && err2.name) || '') + ' ' + ((err2 && err2.message) || '').slice(0, 80) + ') after ' + Math.round((Date.now() - t0) / 1000) + 's'; throw err2; }
   }
   stcePinnedLast = { id, audio: a };
   return a;
