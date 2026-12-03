@@ -3956,7 +3956,8 @@ function renderTraineeProgramMain(main){
     try{
       let dg = document.getElementById('stcePinDiagNote');
       if(!dg){ dg = document.createElement('div'); dg.id = 'stcePinDiagNote'; dg.style.cssText = 'font-size:12px;color:#7a5a00;background:#fff7e0;border-radius:8px;padding:6px 10px;margin-top:8px;direction:ltr;text-align:left;word-break:break-word;'; speakBtn.parentNode.insertAdjacentElement('afterend', dg); }
-      dg.textContent = pinnedPlayer ? '✓ pinned audio (v3dec)' : ('⚠ fallback voice (v3dec) — ' + (stcePinDiag || 'unknown') + ' | unit ' + (m && m.id) + ' | lang ' + state.lang);
+      dg.textContent = pinnedPlayer ? '✓ pinned audio (v3dec2)' : ('⚠ fallback voice (v3dec2) — ' + (stcePinDiag || 'unknown') + ' | unit ' + (m && m.id) + ' | lang ' + state.lang);
+      if(!pinnedPlayer && stcePinDiagUrl){ const ln = document.createElement('a'); ln.href = stcePinDiagUrl; ln.target = '_blank'; ln.rel = 'noopener'; ln.textContent = ' ▶ افتح ملف الصوت مباشرة'; ln.style.cssText = 'display:block;margin-top:4px;font-weight:700;direction:rtl;text-align:right;'; dg.appendChild(ln); }
     }catch(_){}
     if(pinnedPlayer){ speakBtn.textContent = i18n('btn_stop_voice'); pinnedPlayer.onended = () => { speakBtn.textContent = defaultSpeakLabel; }; return; }
     speakBtn.textContent = i18n('ai_preparing_explanation');
@@ -8500,8 +8501,9 @@ async function fetchCachedAudioWait(key, ms){
   const timer = setTimeout(() => ctrl.abort(), ms);
   try{
     const resp = await fetch(`${TTS_CACHE_URL}/a/${key}`, { method: 'HEAD', signal: ctrl.signal });
+    if(!(resp && resp.status === 200)) stceHeadLastErr = 'HTTP ' + (resp ? resp.status : '?');
     return (resp && resp.status === 200) ? `${TTS_CACHE_URL}/a/${key}` : null;
-  }catch(e){ return null; }
+  }catch(e){ stceHeadLastErr = ((e && e.name) || 'error') + ' ' + ((e && e.message) || '').slice(0, 60); return null; }
   finally{ clearTimeout(timer); }
 }
 // بيشغّل صوت الوحدة المربوط بيها مباشرة (من غير ما يكتب نص شرح ولا يسأل الذكاء الاصطناعي).
@@ -8511,7 +8513,7 @@ async function fetchCachedAudioWait(key, ms){
 // فيشتغل الصوت الاحتياطي). ولو التشغيل فشل لأي سبب، بنجرب مرة كمان بطلب جديد للملف.
 let stcePinnedLast = null;
 // إضافة 3 ديسمبر (تشخيص مؤقت): سبب عدم تشغيل الصوت المربوط بيتسجل هنا ويظهر تحت زرار «اسمع الشرح».
-let stcePinDiag = '';
+let stcePinDiag = '', stcePinDiagUrl = '', stceHeadLastErr = '';
 function stcePinNoPinReason(pid, m){
   const pins = state.ttsPins || {};
   const all = pins[pid];
@@ -8523,7 +8525,7 @@ function stcePinNoPinReason(pid, m){
   return 'nopin: ?';
 }
 async function playPinnedUnitAudio(pid, m){
-  stcePinDiag = '';
+  stcePinDiag = ''; stcePinDiagUrl = ''; stceHeadLastErr = '';
   const e = ttsPinFor(pid, m);
   if(!e){ stcePinDiag = stcePinNoPinReason(pid, m); return null; }
   const id = pid + ':' + (m && m.id) + ':' + e.k;
@@ -8537,7 +8539,7 @@ async function playPinnedUnitAudio(pid, m){
   }
   const t0 = Date.now();
   const url = await fetchCachedAudioRetry(e.k);
-  if(!url){ stcePinDiag = 'noresp: storage did not answer (' + Math.round((Date.now() - t0) / 1000) + 's)'; return null; }
+  if(!url){ stcePinDiagUrl = `${TTS_CACHE_URL}/a/${e.k}`; stcePinDiag = 'noresp: ' + (stceHeadLastErr || '?') + ' (' + Math.round((Date.now() - t0) / 1000) + 's) key ' + String(e.k).slice(0, 10) + ' src ' + (e.src || '-') + ' at ' + String(e.at || '').slice(0, 10); return null; }
   const tryPlay = async (src) => {
     stopAllSpeech();
     const a = new Audio(src);
