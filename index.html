@@ -3328,6 +3328,7 @@ function renderAll(){
   if(state.role === 'trainer') renderTrainer();
   else renderTrainee();
   renderChat();
+  if(window.__stceNotif) window.__stceNotif.refresh(); // ربط notifications.js (12 ديسمبر): جرس إشعارات المتدرب
 }
 
 /**
@@ -4758,7 +4759,7 @@ async function stceExportCertsPdf(p, rows, onProgress){
 
 // ربط الملفات الإضافية (9 ديسمبر): placement.js بياخد من هنا الأدوات اللي محتاجها، من غير ما يلمس الكود.
 window.__stceApi = { state, TT, escapeHtml, i18n, localized, stopAllSpeech, renderAll, latestRequestFor, saveRequests,
-  stceAttemptId, stceRunExam, stceLoadAttemptsFor, stceFmtDT, stceSnapQuestion, stceShuffle, STCE_Q_SECONDS };
+  stceAttemptId, stceRunExam, stceLoadAttemptsFor, stceFmtDT, stceSnapQuestion, stceShuffle, STCE_Q_SECONDS, stceTraineeLocked };
 if(window.__stcePlacementInstall && !window.__stcePlacement) window.__stcePlacement = window.__stcePlacementInstall(window.__stceApi);
 function renderSidebarOnly(){ renderTraineeProgramSidebar(document.getElementById('sidebar')); }
 
@@ -11620,6 +11621,7 @@ window.addEventListener('appinstalled', () => {
 <script type="module" src="stce-3d-net.js"></script>
 <script type="module" src="stce-3d-it.js"></script>
 <script src="placement.js"></script>
+<script src="notifications.js"></script>
 <script src="tts-status.js"></script>
 <script src="trainee-admin.js"></script>
 </body>
