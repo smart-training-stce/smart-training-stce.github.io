@@ -4103,7 +4103,13 @@ function stceBuildQuestions(p, part, count){
   if(part === 'pre') return window.__stcePlacement ? window.__stcePlacement.buildPre(p) : [];
   if(part !== 'final'){
     const mi = p.modules.findIndex(x => x.id === part); const m = p.modules[mi];
-    return stceShuffle(m.quiz || []).slice(0, Math.min(stceUnitQuizSize(p), (m.quiz || []).length)).map(q => stceSnapQuestion(q, m, mi));
+    // تعديل 14 ديسمبر: أسئلة تقييم المستوى بتاعة المتدرب ما تجيش في اختبارات الوحدات (بتظهر في التقييم والنهائي بس).
+    // لو الوحدة مفيهاش أسئلة كفاية من غيرها (نادر)، بنكمّل منها عشان الاختبار ما يبقاش فاضي.
+    const preIds = new Set();
+    Object.values(state.myAttempts || {}).forEach(a => { if(a && a.pid === p.id && a.part === 'pre') (a.questions || []).forEach(q => preIds.add(q.id)); });
+    const size = Math.min(stceUnitQuizSize(p), (m.quiz || []).length);
+    const qs = stceShuffle((m.quiz || []).filter(q => !preIds.has(q.id))).concat(stceShuffle((m.quiz || []).filter(q => preIds.has(q.id))));
+    return qs.slice(0, size).map(q => stceSnapQuestion(q, m, mi));
   }
   // النهائي: بنفضّل الأسئلة اللي المتدرب ما شافهاش في اختبارات الوحدات
   const seen = new Set();
@@ -4113,8 +4119,9 @@ function stceBuildQuestions(p, part, count){
   // ربط placement.js: النهائي فيه نفس أسئلة تقييم المستوى + أسئلة جديدة
   const preQs = window.__stcePlacement ? window.__stcePlacement.finalPreQs(p, pool) : [];
   const preIds = new Set(preQs.map(q => q.id)), rest = pool.filter(q => !preIds.has(q.id));
-  const fresh = stceShuffle(rest.filter(q => !seen.has(q.id))), old = stceShuffle(rest.filter(q => seen.has(q.id)));
-  return stceShuffle(preQs.concat(fresh.concat(old).slice(0, Math.max(0, Math.min(count, pool.length) - preQs.length))));
+  // تعديل 14 ديسمبر: ممنوع أي سؤال من اختبارات الوحدات يتكرر في النهائي (لو الجديد ما كفّاش، النهائي بيبقى أقصر).
+  const fresh = stceShuffle(rest.filter(q => !seen.has(q.id)));
+  return stceShuffle(preQs.concat(fresh.slice(0, Math.max(0, Math.min(count, pool.length) - preQs.length))));
 }
 
 // المشغّل: سؤال واحد في الشاشة، 60 ثانية، من غير رجوع، وكل إجابة بتتحفظ فورًا
@@ -4356,6 +4363,15 @@ async function stceLoadAttemptsFor(filter){
   const snap = await getDocs(query(col, ...conds));
   const list = []; snap.forEach(d => list.push(d.data())); return list;
 }
+// تعديل 14 ديسمبر: عدد الأسئلة اللي ممكن تدخل نهائي متدرب معيّن من غير تكرار أسئلة اختبارات الوحدات
+async function stceFinalAvailable(t, p){
+  const atts = await stceLoadAttemptsFor({ tid: t.id, pid: p.id });
+  const pre = new Set(), seen = new Set();
+  atts.forEach(a => { if(a.part === 'pre'){ if(a.status === 'submitted') (a.questions || []).forEach(q => pre.add(q.id)); } else if(a.part !== 'final') (a.questions || []).forEach(q => seen.add(q.id)); });
+  let preN = 0, fresh = 0;
+  p.modules.forEach(m => (m.quiz || []).forEach(q => { if(pre.has(q.id)) preN++; else if(!seen.has(q.id)) fresh++; }));
+  return { pre: preN, fresh, total: preN + fresh };
+}
 // نافذة تحديد موعد الاختبار النهائي
 function stceScheduleFinal(t, p){
   const ex = (t.exams || {})[stceExamKey(p.id, 'final')] || {};
@@ -4400,6 +4416,30 @@ function stceScheduleFinal(t, p){
     if(!n || n < 1){ msg.textContent = TT('اكتب عدد الأسئلة.', 'Enter the number of questions.'); return; }
     const cf = ov.querySelector('#stceCFrom').value, ct = ov.querySelector('#stceCTo').value, cd = parseInt(ov.querySelector('#stceCDays').value, 10);
     if(!cf || !ct || new Date(ct) < new Date(cf)){ msg.textContent = TT('اكتب فترة الشهادة صح («إلى» بعد «من»).', 'Enter a valid certificate period.'); return; }
+    // تعديل 14 ديسمبر: نتأكد إن فيه أسئلة جديدة كفاية للمتدرب ده (أسئلة تقييم المستوى + اللي ما شافهاش في اختبارات الوحدات)
+    if(!ov.dataset.okCount || +ov.dataset.okCount !== n){
+      let av = null;
+      try{ av = await stceFinalAvailable(t, p); }catch(e){ console.warn('final availability check failed', e); }
+      if(av && n > av.total){
+        msg.innerHTML = `${TT(`الأسئلة الجديدة المتاحة للمتدرب ده ${av.total} سؤال بس${av.pre ? ` (منهم ${av.pre} من تقييم المستوى)` : ''}، وإنت كاتب ${n}. أسئلة اختبارات الوحدات مش بتتكرر في النهائي.`, `Only ${av.total} new questions are available for this trainee${av.pre ? ` (${av.pre} from the placement test)` : ''}, but you entered ${n}. Unit-test questions are never repeated in the final.`)}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="btn btn-primary" id="stceFGen">🤖 ${TT('ولّد أسئلة زيادة', 'Generate more questions')}</button>
+            ${av.total ? `<button type="button" class="btn btn-ghost" id="stceFUseAv">${TT(`كمّل بـ ${av.total} سؤال`, `Continue with ${av.total}`)}</button>` : ''}</div>
+          <div id="stceFGenSt" class="hint" style="color:#555;margin-top:6px;"></div>`;
+        const useAv = ov.querySelector('#stceFUseAv');
+        if(useAv) useAv.addEventListener('click', () => { ov.querySelector('#stceFCount').value = av.total; ov.dataset.okCount = av.total; ov.querySelector('#stceFSave').click(); });
+        ov.querySelector('#stceFGen').addEventListener('click', async ev => {
+          const b = ev.currentTarget; b.disabled = true; const st = ov.querySelector('#stceFGenSt');
+          const withContent = p.modules.filter(m => (localized(m.content, state.lang) || '').trim()).length || 1;
+          const maxHave = Math.max(0, ...p.modules.map(m => (m.quiz || []).length));
+          const perUnit = maxHave + Math.ceil((n - av.total) / withContent) + 1;
+          try{ const r = await stceGenerateBank(p, perUnit, x => { st.textContent = x; }); st.textContent = TT(`اتولّد ${r.made} سؤال جديد${r.failed ? `، و${r.failed} وحدة ما اتولّدلهاش (غالبًا حد Gemini اليومي)` : ''}. دوس «حفظ الموعد» تاني.`, `${r.made} new questions generated${r.failed ? `; ${r.failed} units failed (probably the daily Gemini limit)` : ''}. Press “Save” again.`); }
+          catch(e){ console.error(e); st.textContent = TT('ماقدرناش نولّد أسئلة دلوقتي. جرّب تاني.', 'Could not generate questions now. Try again.'); }
+          b.disabled = false;
+        });
+        return;
+      }
+    }
     const val = { opensAt: o, closesAt: c, count: Math.min(n, pool), at: Date.now(), certFrom: new Date(cf + 'T00:00').getTime(), certTo: new Date(ct + 'T00:00').getTime(), certDays: cd > 0 ? cd : dayN(cf, ct) };
     try{
       await setDoc(doc(trainerDb, 'trainees', t.id), { exams: { [stceExamKey(p.id, 'final')]: val } }, { merge: true });
