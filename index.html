@@ -6216,6 +6216,7 @@ function renderContentTab(el, p){
   document.getElementById('uploadSyllabusBtn').addEventListener('click', () => document.getElementById('syllabusFileInput').click());
   document.getElementById('syllabusFileInput').addEventListener('change', (e) => handleSyllabusFile(e.target.files[0]));
   { const tb = document.getElementById('translateProgramBtn'); if(tb) tb.addEventListener('click', () => translateProgramWithAI(p)); }
+  if(window.__stceTrCheck) window.__stceTrCheck.mount(p);
   document.getElementById('uploadSplitMaterialBtn').addEventListener('click', () => document.getElementById('splitMaterialFileInput').click());
   document.getElementById('splitMaterialFileInput').addEventListener('change', (e) => {
     handleSplitMaterialUpload(e.target.files[0], p);
@@ -11694,6 +11695,7 @@ window.addEventListener('appinstalled', () => {
 <script type="module" src="stce-3d-it.js"></script>
 <script src="placement.js"></script>
 <script src="notifications.js"></script>
+<script src="translation-check.js"></script>
 <script src="tts-status.js"></script>
 <script src="trainee-admin.js"></script>
 </body>
