@@ -1254,6 +1254,9 @@ const translations = {
     step3_translate_title: "الخطوة 3: ترجمة البرنامج بالذكاء الاصطناعي (اختياري)",
     step3_translate_hint: "بتنشئ نسخة إنجليزية كاملة من البرنامج (العنوان، السيلابس، كل الوحدات، والاختبارات) كبرنامج جديد منفصل تمامًا، من غير ما تغيّر أي حاجة في البرنامج الأصلي. راجع النسخة المترجمة وعدّلها قبل ما تنشرها للمتدربين.",
     btn_translate_program: "🌐 ترجمة البرنامج بالذكاء الاصطناعي",
+    tr_sum_partial: "🌐 تمت ترجمة {done} من {total} وحدة.",
+    tr_sum_full: "✅ البرنامج مترجم بالكامل ({total} وحدة): {title}",
+    alert_translate_already: "البرنامج ده مترجم بالكامل بالفعل، والنسخة الإنجليزية موجودة باسم: {title}\nمش هيتم ترجمته تاني.",
     alert_translate_no_content: "لازم تبني محتوى الوحدات أولاً (الخطوة 2) قبل ما تقدر تترجم البرنامج.",
     confirm_translate_program: "هيتم إنشاء نسخة إنجليزية جديدة ومنفصلة من البرنامج (العنوان + السيلابس + كل الوحدات + الاختبارات)، والبرنامج الأصلي هيفضل زي ما هو من غير أي تغيير. العملية ممكن تاخد وقت حسب عدد الوحدات. تحب تستمري؟",
     status_translate_title: "⏳ بتترجم عنوان البرنامج...",
@@ -1835,6 +1838,9 @@ const translations = {
     step3_translate_title: "Step 3: Translate Program with AI (optional)",
     step3_translate_hint: "Creates a full English copy of the program (title, syllabus, all units, and quizzes) as a brand-new, completely separate program, without changing anything in the original program. Review and edit the translated copy before publishing it to trainees.",
     btn_translate_program: "🌐 Translate Program with AI",
+    tr_sum_partial: "🌐 {done} of {total} units translated.",
+    tr_sum_full: "✅ Program fully translated ({total} units): {title}",
+    alert_translate_already: "This program is already fully translated. The English version exists as: {title}\nIt will not be translated again.",
     alert_translate_no_content: "You need to build the units' content first (Step 2) before you can translate the program.",
     confirm_translate_program: "A new, separate English copy of the program will be created (title + syllabus + all units + quizzes), and the original program will stay exactly as it is. This may take a while depending on the number of units. Continue?",
     status_translate_title: "⏳ Translating the program title...",
@@ -6126,9 +6132,10 @@ function renderContentTab(el, p){
       <h3 style="margin:0;">${i18n('step3_translate_title')}</h3>
       <div class="hint" style="margin-top:2px;">${i18n('step3_translate_hint')}</div>
     </div>
-    <div class="row" style="margin-top:10px;">
+    <div id="stceTrSum" class="hint" style="margin-top:8px;">${stceTrSumHtml(p)}</div>
+    ${(stceTrSummary(p) || {}).full ? '' : `<div class="row" style="margin-top:10px;">
       <button class="btn btn-ghost" id="translateProgramBtn" type="button">${i18n('btn_translate_program')}</button>
-    </div>`}
+    </div>`}`}
   </div>
   <div class="step-divider" style="margin-top:22px;">
     <h3 style="margin:0;color:#9a3b41;">${i18n('danger_zone_header')}</h3>
@@ -7140,7 +7147,28 @@ function renderRequestsTab(el, p){
 }
 
 /* ================= AI: syllabus + content generation ================= */
+// ملخص الترجمة لبرنامج عربي: كام وحدة اتترجمت، وهل اكتملت
+function stceTrSummary(p){
+  if(!p || p.translationOf || p.language === 'en') return null;
+  const t = (state.programs || []).find(x => x.translationOf === p.id);
+  if(!t) return null;
+  const total = (p.modules || []).length;
+  const done = (t.modules || []).filter(m => m.translationStatus === 'completed').length;
+  return { t, total, done, full: t.translationStatus === 'complete' };
+}
+function stceTrSumHtml(p){
+  const s = stceTrSummary(p);
+  if(!s) return '';
+  return s.full
+    ? `<b style="color:#2e7d4f;">${i18n('tr_sum_full', { total: s.total, title: escapeHtml(localized(s.t.title, 'en') || '') })}</b>`
+    : `<b>${i18n('tr_sum_partial', { done: s.done, total: s.total })}</b>`;
+}
 function setAiStatus(text, programId){
+  { const se = document.getElementById('stceTrSum');
+    if(se && programId && state.trainerSelectedProgramId === programId){
+      const sp = (state.programs || []).find(x => x.id === programId);
+      if(sp) se.innerHTML = stceTrSumHtml(sp);
+    } }
   // لو الرسالة دي خاصة ببرنامج معيّن (عشان بناء المادة بيفضل شغال في الخلفية حتى لو
   // المحاضرة فتحت برنامج تاني)، ومتصفحتش نفس البرنامج ده دلوقتي، منكتبش الرسالة —
   // عشان ميحصلش لخبطة إن رسالة بناء برنامج يظهر وهي فاتحة برنامج تاني خالص.
@@ -7614,6 +7642,9 @@ async function translateProgramWithAI(p){
     return;
   }
 
+  { const s = stceTrSummary(p);
+    if(s && s.full){ alert(i18n('alert_translate_already', { title: localized(s.t.title, 'en') || '' })); return; } }
+
   if(ensureModuleIds(p)) await savePrograms();
 
   // دعم الاستكمال: لو فيه نسخة مترجمة من البرنامج ده قبل كده ولسه مكملتش (في نص
@@ -7740,6 +7771,7 @@ async function translateProgramWithAI(p){
 
     const failedList = target.modules.filter(tm => tm.translationStatus === 'failed').map(tm => tm.title);
     target.translationStatus = failedList.length ? 'complete_with_errors' : 'complete';
+    { const se = document.getElementById('stceTrSum'); if(se && state.trainerSelectedProgramId === p.id) se.innerHTML = stceTrSumHtml(p); }
     await savePrograms();
 
     state.trainerSelectedProgramId = target.id;
@@ -9851,7 +9883,7 @@ const INTRO_MUSIC_SRC = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2
 const INTRO_SCENES = [
   { visual: 'cover',
     tagline: { ar: "مستقبلك يبدأ بإيدك من هنا", en: "Your future starts right here, in your hands." },
-    caption: { ar: "مع المنصة الذكية للتدريب التفاعلي بمركز التميز العلمي والتكنولوجي التابع لوزارة الإنتاج الحربي... مستقبلك يبدأ بإيدك من هنا.", en: "With the smart platform for interactive training of the Scientific and Technological Excellence Center, affiliated with the Ministry of Military Production... your future starts right here, in your hands." } },
+    caption: { ar: "مع المنصة الذكية للتدريب التفاعلي بمركز التميز العلمي والتكنولوجي التابع لوزارة الإنتاج الحربي... مستقبلك يبدأ بإيدك من هنا.", en: "With the smart platform for interactive training by Science & Technology Center of Excellence (STCE), affiliated with the Ministry of Military Production... your future starts right here, in your hands." } },
   { visual: 'headline', icon: '🏛️',
     headline: { ar: "مين إحنا؟", en: "Who are we?" },
     caption: { ar: "مركز STCE هو المركز البحثي الرئيسي بالهيئة القومية للإنتاج الحربي، بيواكب أحدث نظم التكنولوجيا، وبيلبي احتياجات القوات المسلحة من البحوث وتطوير المنتجات، وبيشجّع الابتكار، وبيتعاون مع الجامعات ومراكز البحث في أحدث الدراسات والاستشارات الفنية والاقتصادية.", en: "STCE is the main research center of the National Authority for Military Production. It keeps pace with the latest technology systems, meets the armed forces' needs for research and product development, encourages innovation, and collaborates with universities and research centers on the latest technical and economic studies and consultations." } },
@@ -9880,7 +9912,7 @@ const INTRO_SCENES = [
     headline: { ar: "عايز منصة زي دي لمركزك؟", en: "Want a platform like this for your center?" },
     caption: { ar: "ليه تبني منصة تدريب من الصفر؟ أي مركز أو أكاديمية تقدر تشترك في المنصة دي وتاخد نسختها الخاصة فورًا: برامجها، متدربينها، وتحكم كامل تحت إيدها هي بس، من غير ما تدفع تكلفة بناء منصة جديدة من الأول.", en: "Why build a training platform from scratch? Any center or academy can subscribe to this platform and instantly get its own dedicated version: its own programs, its own trainees, and full control in its hands alone, without paying the cost of building a new platform from the ground up." } },
   { visual: 'logo',
-    caption: { ar: "مرحبًا بك في المنصة الذكية للتدريب التفاعلي بمركز التميز العلمي والتكنولوجي.", en: "Welcome to the smart platform for interactive training of the Scientific and Technological Excellence Center." } }
+    caption: { ar: "مرحبًا بك في المنصة الذكية للتدريب التفاعلي بمركز التميز العلمي والتكنولوجي.", en: "Welcome to the smart platform for interactive training by Science & Technology Center of Excellence (STCE)." } }
 ];
 
 // صوت المقدمة المسجّل مسبقًا (Google AI Studio)، ملف mp3 لكل مشهد بنفس ترتيب
