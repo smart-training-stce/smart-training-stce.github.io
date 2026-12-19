@@ -5046,6 +5046,7 @@ function renderDashboard(main){
       ${i18n('dashboard_shared_registry_hint')}
     </div>`;
   document.getElementById('dashboardExportBtn').addEventListener('click', exportBackup);
+  if(window.__stceVisits) window.__stceVisits.mountCard(main.querySelector('.stat-grid'));
 }
 
 function traineeProgressSummary(traineeId){
@@ -11696,6 +11697,7 @@ window.addEventListener('appinstalled', () => {
 <script src="placement.js"></script>
 <script src="notifications.js"></script>
 <script src="translation-check.js"></script>
+<script src="visits.js"></script>
 <script src="tts-status.js"></script>
 <script src="trainee-admin.js"></script>
 </body>
