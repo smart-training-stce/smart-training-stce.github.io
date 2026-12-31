@@ -3715,6 +3715,7 @@ function renderProgramsScreen(main){
       e.target.textContent = i18n('btn_download_cert');
     });
   }));
+  if(window.__stceCards) window.__stceCards.enhance(main, visiblePrograms);
 }
 
 function renderEnrollScreen(main){
@@ -11698,6 +11699,7 @@ window.addEventListener('appinstalled', () => {
 <script src="notifications.js"></script>
 <script src="translation-check.js"></script>
 <script src="visits.js"></script>
+<script src="program-cards.js"></script>
 <script src="tts-status.js"></script>
 <script src="trainee-admin.js"></script>
 </body>
