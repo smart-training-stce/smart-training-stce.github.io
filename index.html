@@ -3400,6 +3400,7 @@ function renderTrainee(){
     if(preP && window.__stcePlacement.needed(preP)){ sidebar.innerHTML = ''; window.__stcePlacement.render(main, preP); return; }
     renderTraineeProgramSidebar(sidebar);
     renderTraineeProgramMain(main);
+    if(window.__stceUnitView) window.__stceUnitView.enhance(main, sidebar); // ربط unit-view.js (1 يناير): الشكل الجديد لصفحة الوحدة
     return;
   }
 
@@ -4806,9 +4807,9 @@ async function stceExportCertsPdf(p, rows, onProgress){
 
 // ربط الملفات الإضافية (9 ديسمبر): placement.js بياخد من هنا الأدوات اللي محتاجها، من غير ما يلمس الكود.
 window.__stceApi = { state, TT, escapeHtml, i18n, localized, stopAllSpeech, renderAll, latestRequestFor, saveRequests,
-  stceAttemptId, stceRunExam, stceLoadAttemptsFor, stceFmtDT, stceSnapQuestion, stceShuffle, STCE_Q_SECONDS, stceTraineeLocked, savePrograms, callClaude, translateOneModule, ttsPinClear };
+  stceAttemptId, stceRunExam, stceLoadAttemptsFor, stceFmtDT, stceSnapQuestion, stceShuffle, STCE_Q_SECONDS, stceTraineeLocked, savePrograms, callClaude, translateOneModule, ttsPinClear, findProgram, findModule, stceUnitQuizState };
 if(window.__stcePlacementInstall && !window.__stcePlacement) window.__stcePlacement = window.__stcePlacementInstall(window.__stceApi);
-function renderSidebarOnly(){ renderTraineeProgramSidebar(document.getElementById('sidebar')); }
+function renderSidebarOnly(){ renderTraineeProgramSidebar(document.getElementById('sidebar')); if(window.__stceUnitView) window.__stceUnitView.side(document.getElementById('sidebar')); }
 
 /* ================= TRAINER ================= */
 function renderTrainer(){
@@ -11700,6 +11701,7 @@ window.addEventListener('appinstalled', () => {
 <script src="translation-check.js"></script>
 <script src="visits.js"></script>
 <script src="program-cards.js"></script>
+<script src="unit-view.js"></script>
 <script src="tts-status.js"></script>
 <script src="trainee-admin.js"></script>
 </body>
