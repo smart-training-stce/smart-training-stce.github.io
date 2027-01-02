@@ -265,6 +265,7 @@
       if(cont) cont.addEventListener('click', () => { const it = sidebar.querySelector(`.module-item[data-mid="${CSS_ESC(mods[next].id)}"]`); if(it){ scrollTo(0, 0); it.click(); } });
       items.forEach(el => el.addEventListener('click', () => { try{ scrollTo(0, 0); }catch(e){} }));
     }catch(e){ console.error('unit-view side failed', e); }
+    finally{ if(window.__stceUnitLock) window.__stceUnitLock.side(sidebar); }
   }
   const CSS_ESC = s => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/"/g, '\\"');
 
@@ -272,6 +273,8 @@
   function enhance(main, sidebar){
     try{
       const a = A(); const p = curProgram(); if(!p || !main) return;
+      const L = window.__stceUnitLock;
+      if(L && L.guard(main, sidebar)) { side(sidebar); return; } // unit-lock.js: الوحدة مقفولة
       const card = main.querySelector(':scope > .card');
       const text = card && card.querySelector('.content-text');
       if(!text) { side(sidebar); return; }
@@ -363,6 +366,7 @@
       $('.uv-map').addEventListener('click', () => { if(sidebar) sidebar.classList.add('uv-open'); });
 
       side(sidebar);
+      if(L) L.after(main);
       onScroll();
     }catch(e){ console.error('unit-view enhance failed', e); }
   }
